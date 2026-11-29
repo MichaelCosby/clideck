@@ -893,6 +893,7 @@ class AgentSession extends EventEmitter {
       provider: this.provider.id,
       name: this.name,
       draftPending: this.hasUnsentInput(),
+      ...(this.status && { status: this.status }),
       pid: this.terminal?.pid,
       cwd: this.cwd,
       cols: this.cols,

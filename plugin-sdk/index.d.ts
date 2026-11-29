@@ -16,6 +16,12 @@ export interface SessionSnapshot {
   cwd: string;
   live: boolean;
   projectId?: string | null;
+  /** Live sessions: 'idle' | 'working' once known. */
+  status?: string;
+  /** Live sessions: the person has typed text into the prompt and not sent it. Automated prompts are refused. */
+  draftPending?: boolean;
+  /** Live sessions: the latest context reading; null right after a clear or compaction, absent before the first. */
+  contextUsage?: { usedTokens: number; windowTokens: number; percent: number; estimated: boolean; updatedAt: number } | null;
   [key: string]: unknown;
 }
 
