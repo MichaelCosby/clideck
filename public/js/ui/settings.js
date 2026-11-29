@@ -243,6 +243,7 @@ function renderGeneral() {
   beh.append(toggleRow("Confirm before closing a session", "When off, Delete closes immediately — no confirm step.", store.confirmClose !== false, (on) => updateConfig({ confirmClose: on })));
   beh.append(historyPromptsRow());
   beh.append(agentTabsRow());
+  beh.append(sessionSortRow());
   const paste = toggleRow("Paste with Ctrl+V", "In terminals on this browser. Off keeps the terminal’s normal Ctrl+V behavior.", ctrlVPasteEnabled(), (on) => {
     try { localStorage.setItem("clideck.ctrlVPaste", String(on)); }
     catch {
@@ -580,6 +581,25 @@ function agentTabsRow() {
   for (const o of AGENT_TAB_OPTS) { const op = h("option"); op.value = o.v; op.textContent = o.label; sel.appendChild(op); }
   sel.value = store.switchToAgentTabs;
   sel.addEventListener("change", () => { store.setSwitchToAgentTabs(sel.value); updateConfig({ switchToAgentTabs: sel.value }); });
+  r.append(lbl, sel);
+  return r;
+}
+
+const SESSION_SORT_OPTS = [
+  { v: "status", label: "By status" },
+  { v: "manual", label: "As you drag them" },
+];
+function sessionSortRow() {
+  const r = h("div", "set-row");
+  const lbl = h("div", "set-row-lbl");
+  lbl.append(h("div", "set-row-t", "Order sessions in a project"),
+    h("div", "set-row-s", "By status keeps sessions that need you, then working ones, above idle and stopped ones. As you drag them keeps the order you set. Pinned sessions stay on top either way."));
+  const sel = h("select", "set-select");
+  sel.id = "session-sort";
+  sel.setAttribute("aria-label", "Order sessions in a project");
+  for (const o of SESSION_SORT_OPTS) { const op = h("option"); op.value = o.v; op.textContent = o.label; sel.appendChild(op); }
+  sel.value = store.sessionSort;
+  sel.addEventListener("change", () => { store.setSessionSort(sel.value); updateConfig({ sessionSort: sel.value }); });
   r.append(lbl, sel);
   return r;
 }

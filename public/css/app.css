@@ -131,6 +131,7 @@ body > .drag-ghost { position:fixed; z-index:500; left:0; top:0; margin:0; point
 .pgroup-body { margin-left:12px; border-left:1px solid var(--hairline); }
 .pgroup-name .name-input { width:100%; font-size:12.5px; background:var(--surface-2); border:1px solid var(--border-strong); border-radius:6px; padding:2px 6px; color:var(--text); font-family:var(--sans); outline:none; }
 .project-drop-line { height:2px; margin:2px 14px; border-radius:2px; background:var(--accent); box-shadow:0 0 8px var(--accent-glow); }
+.session-drop-line { position:absolute; left:16px; right:16px; height:2px; border-radius:2px; background:var(--accent); box-shadow:0 0 8px var(--accent-glow); pointer-events:none; z-index:2; }
 .rows { position:relative; }
 
 /* new-project creator card (top of the list) */

@@ -12,6 +12,7 @@ const { AGENT_GUIDANCE_LEVELS } = require('./agent-session-guide');
 
 // When a tab an agent opens comes to the front: whenever it is shown, the first time only, or never.
 const TAB_SWITCH_MODES = Object.freeze(['always', 'first', 'never']);
+const SESSION_SORT_MODES = Object.freeze(['status', 'manual']);
 
 const STARTER_PROMPTS = Object.freeze([
   Object.freeze({
@@ -207,6 +208,7 @@ function isValidConfigPatch(value) {
   }
   if (value.agentGuidance !== undefined && !AGENT_GUIDANCE_LEVELS.includes(value.agentGuidance)) return false;
   if (value.switchToAgentTabs !== undefined && !TAB_SWITCH_MODES.includes(value.switchToAgentTabs)) return false;
+  if (value.sessionSort !== undefined && !SESSION_SORT_MODES.includes(value.sessionSort)) return false;
   if (value.historyPrompts !== undefined
     && (!Number.isInteger(value.historyPrompts) || value.historyPrompts < 0 || value.historyPrompts > 20)) return false;
   if (value.archive !== undefined && (!isObject(value.archive)

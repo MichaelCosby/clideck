@@ -198,3 +198,10 @@ test('copy-on-select settings validate per provider and per custom command', () 
   assert.equal(isValidConfigPatch({ commands: [{ ...command, copyOnSelect: true }] }), true);
   assert.equal(isValidConfigPatch({ commands: [{ ...command, copyOnSelect: 'yes' }] }), false);
 });
+
+test('sessionSort accepts status or manual, and project sessionOrder survives a projects patch', () => {
+  for (const mode of ['status', 'manual']) assert.equal(isValidConfigPatch({ sessionSort: mode }), true);
+  assert.equal(isValidConfigPatch({ sessionSort: 'alpha' }), false);
+  assert.equal(isValidConfigPatch({ sessionSort: true }), false);
+  assert.equal(isValidConfigPatch({ projects: [{ id: 'p', name: 'P', path: '/p', color: '', collapsed: false, sessionOrder: ['a', 'b'] }] }), true);
+});

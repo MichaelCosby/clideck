@@ -67,6 +67,7 @@ const rowOrder = createRowOrder();
 let rowSeq = 0;
 const dirtyGroups = new Set();
 let pointerInList = false, orderTimer = null, pinSig = "", summaryTimer = null;                                 // creation order for cwd groups (project groups sort by config order)
+let lastOrderSig = "";   // orderConfigSig() last applied
 const collapsed = loadCollapsed();   // Set<groupKey> — client-local collapse UX (localStorage)
 
 // A session groups under its project when it has one, else under its cwd. The key namespaces the two so a
@@ -140,6 +141,10 @@ export function initSidebar() {
   listEl.addEventListener("pointerenter", () => { pointerInList = true; });
   listEl.addEventListener("pointerleave", () => { pointerInList = false; scheduleOrder(); });
   listEl.addEventListener("focusout", () => setTimeout(scheduleOrder, 0));   // keyboard users: catch up once focus leaves
+  store.on("config", () => {
+    const orderSig = orderConfigSig();
+    if (orderSig !== lastOrderSig) { lastOrderSig = orderSig; for (const key of groups.keys()) scheduleOrder(key); }
+  });
   store.on("config", () => {
     const sig = store.pinnedSessions.join(",");
     if (sig === pinSig) return;
@@ -729,8 +734,33 @@ function moveRowToGroup(id) {
   const og = groups.get(oldKey);
   if (og) { og.ids.delete(id); og.count.textContent = og.ids.size; removeGroupIfEmpty(oldKey); }
 }
-// ── status ordering ──────────────────────────────────────────────────────────
-function orderFrozen() { return pointerInList || renamingId !== null || isDragging() || isMenuOpen() || listEl.contains(document.activeElement); }
+// ── row ordering ─────────────────────────────────────────────────────────────
+// Settings ▸ Behavior picks it (config.sessionSort). "status": pinned, then needs-you, working, idle, stopped
+// (row-order.js). "manual": pinned, then the order the project's sessions were dragged into (config
+// project.sessionOrder, so every client agrees); sessions it doesn't list yet follow in arrival order.
+// Status order holds still while the pointer or focus is in the list, so a row never jumps out from under it;
+// manual order only changes when someone drops a row, so it applies at once (but not mid-drag).
+function orderFrozen() {
+  if (store.sessionSort === "manual") return isDragging();
+  return pointerInList || renamingId !== null || isDragging() || isMenuOpen() || listEl.contains(document.activeElement);
+}
+function orderedIds(g) {
+  const ids = [...g.ids].filter((id) => rows.has(id)), pins = store.pinnedSessions, seq = (id) => rows.get(id).seq;
+  if (store.sessionSort !== "manual") return rowOrder.sort(ids, pins, seq);
+  const order = (g.kind === "project" && (projectById(g.projectId) || {}).sessionOrder) || [];
+  const rank = new Map(order.map((id, i) => [id, i]));
+  const key = (id) => { const p = pins.indexOf(id); return p >= 0 ? [0, p] : [1, rank.has(id) ? rank.get(id) : order.length, seq(id)]; };
+  return ids.slice().sort((a, b) => {
+    const x = key(a), y = key(b);
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] - y[i];
+    return 0;
+  });
+}
+// A config change that can move rows (the mode, a dropped row's new sessionOrder) re-orders every group.
+function orderConfigSig() {
+  return store.sessionSort + "|" + (store.sessionSort === "manual"
+    ? store.projects.map((p) => p.id + ":" + (Array.isArray(p.sessionOrder) ? p.sessionOrder.join(",") : "")).join(";") : "");
+}
 function scheduleOrder(key) {
   if (key) dirtyGroups.add(key);
   if (orderTimer || !dirtyGroups.size) return;
@@ -739,7 +769,7 @@ function scheduleOrder(key) {
 function flushOrder() {
   for (const key of dirtyGroups) {
     const g = groups.get(key); if (!g) continue;
-    const ids = rowOrder.sort([...g.ids].filter((id) => rows.has(id)), store.pinnedSessions, (id) => rows.get(id).seq);
+    const ids = orderedIds(g);
     const want = ids.map((id) => rows.get(id).root);
     const have = [...g.rowsEl.children].filter((el) => el.classList.contains("row"));
     if (want.some((el, i) => el !== have[i])) for (const el of want) g.rowsEl.appendChild(el);
