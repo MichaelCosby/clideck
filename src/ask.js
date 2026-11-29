@@ -154,7 +154,7 @@ function availableSteerSession(entry, sessions, coordinator) {
 }
 
 function userTypingResponse() {
-  return { error: 'user_typing', message: 'The user is typing to this agent. Nothing was sent. Try again after a few seconds without user input.' };
+  return { error: 'user_typing', message: 'The user is typing to this agent, or has unsent text in its prompt. Nothing was sent. Try again later; unsent text stays until the user sends or clears it.' };
 }
 
 class AskCoordinator {

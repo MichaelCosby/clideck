@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { AgentSession } = require('../src/session');
+const { AgentSession, draftAfterInput } = require('../src/session');
 const { getProvider } = require('../src/providers');
 const { AskCoordinator, availableAskSession, availableSteerSession } = require('../src/ask');
 const { hasValidControlFields } = require('../src/control');
@@ -138,5 +138,40 @@ test('server activity-only frames never write/touch; clients share protection an
     assert.equal(response.status, 409); const body = await response.json(); assert.equal(body.error, 'user_typing'); assert.match(body.message, /Nothing was sent/);
   }
   assert.equal(f.writes.length, 2); assert.deepEqual(f.session.userPrompts, []);
-  f.advance(1000); assert(!f.session.isUserTyping(), 'protocol reply does not extend activity');
+  f.advance(1000); assert(f.session.now() >= f.session.userActivityUntil, 'protocol reply does not extend activity');
+  assert(f.session.hasUnsentInput() && f.session.isUserTyping(), 'the typed text is still unsent, so senders keep holding off');
+});
+
+test('draft tracking: typed text counts, editing keys and escape sequences do not', () => {
+  assert.equal(draftAfterInput('', 'fix the bug'), 'fix the bug');
+  assert.equal(draftAfterInput('abc', '\x7f\x7f'), 'a', 'Backspace removes one character each');
+  assert.equal(draftAfterInput('fix the', '\x17'), 'fix ', 'Ctrl+W removes a word');
+  assert.equal(draftAfterInput('fix the', '\x1b\x7f'), 'fix ', 'Alt+Backspace removes a word');
+  for (const clear of ['\r', '\n', '\x03', '\x15']) assert.equal(draftAfterInput('abc', clear), '', JSON.stringify(clear));
+  assert.equal(draftAfterInput('ab', '\x1b[D\x1b[A\x1bOP\x1b[1;5C\x1b[<0;10;5M\x1b]11;rgb:0/0/0\x07'), 'ab', 'arrows, F1, mouse and OSC replies add nothing');
+  assert.equal(draftAfterInput('', '\t'), '', 'Tab completes; it is not text');
+  assert.equal(draftAfterInput('', '\x1b[200~line one\nline two\x1b[201~'), 'line one\nline two', 'a bracketed paste is text, newlines included');
+  assert.equal(draftAfterInput('', 'x'.repeat(5000)).length, 4096, 'only the tail is kept');
+});
+
+test('unsent text in the prompt blocks automated senders until it is sent or cleared', t => {
+  const f = fixture(t), s = f.session;
+  const blocked = () => availableAskSession(f.entry, f.sessions, f.coordinator).error === 'user_typing';
+  s.writeInput('   \t', { fromUser: true }); f.advance(5000);
+  assert(!s.isUserTyping(), 'spaces and tabs alone are not a draft'); assert(!s.snapshot().draftPending);
+  s.writeInput('half a thought', { fromUser: true }); f.advance(60 * 60 * 1000);
+  assert(s.isUserTyping(), 'a draft holds long after the last key'); assert(blocked());
+  assert(s.snapshot().draftPending, 'plugins see it on the session snapshot');
+  assert.equal(s.sendPrompt('/compact'), false); assert.deepEqual(f.writes.filter(w => w.includes('/compact')), []);
+  s.writeInput('\x15', { fromUser: true }); f.advance(5000);
+  assert(!s.isUserTyping(), 'Ctrl+U clears it'); assert(!blocked());
+
+  s.writeInput('again', { fromUser: true }); s.writeInput('\r', { fromUser: true }); f.advance(5000);
+  assert(!s.isUserTyping(), 'Enter sends it');
+  s.writeInput('agent-written text'); f.advance(5000);
+  assert(!s.isUserTyping(), 'input CliDeck writes for an agent is not the user\'s draft');
+  s.menu = ['Approve']; s.writeInput('2', { fromUser: true }); s.menu = []; f.advance(5000);
+  assert(!s.isUserTyping(), 'a key answering a menu is not a draft');
+  s.writeInput('typed then', { fromUser: true }); s.recordNativePrompt({ prompt: 'typed then' }); f.advance(5000);
+  assert(!s.isUserTyping(), 'a native prompt record clears it');
 });

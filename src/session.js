@@ -18,6 +18,49 @@ const OUTPUT_BATCH_MS = 100;
 const USER_ACTIVITY_GRACE_MS = 4000;
 // xterm sends focus/device/cursor/colour reports through the same onData path as
 // keystrokes. They still belong on the PTY, but cannot take ownership of a turn.
+const MAX_DRAFT_CHARS = 4096;
+
+// The prompt text a person has typed into the terminal and not sent, as far as keystrokes can tell. CliDeck never
+// reads the native prompt line, so this is an estimate that errs toward "something is there": typed and pasted
+// characters are added, Backspace removes one, Ctrl+W a word; Enter, Ctrl+C and Ctrl+U clear it. Escape
+// sequences (arrows, function keys, focus and mouse reports) and other control keys change nothing. Only the
+// tail matters, so it is capped.
+function draftAfterInput(draft, input) {
+  let text = draft;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (ch === '\x1b') {
+      if (input.startsWith('\x1b[200~', i)) {          // bracketed paste: everything up to the end marker is text
+        const end = input.indexOf('\x1b[201~', i + 6);
+        text += input.slice(i + 6, end < 0 ? input.length : end);
+        i = end < 0 ? input.length : end + 5;
+        continue;
+      }
+      const kind = input[i + 1];
+      if (kind === '[') {                                 // CSI: parameters, then one final byte @..~
+        let j = i + 2;
+        while (j < input.length && !/[@-~]/.test(input[j])) j += 1;
+        i = j;
+      } else if (kind === ']') {                          // OSC: until BEL or ST
+        const bel = input.indexOf('\x07', i + 2), st = input.indexOf('\x1b\\', i + 2);
+        const end = [bel, st >= 0 ? st + 1 : -1].filter((n) => n >= 0).sort((a, b) => a - b)[0];
+        i = end === undefined ? input.length : end;
+      } else if (kind === '\x7f' || kind === '\b') {     // Alt+Backspace deletes a word
+        text = text.replace(/\S*\s*$/, '');
+        i += 1;
+      } else i += 1;                                      // Alt+key, SS3 key (ESC O x) or a lone Esc
+      if (kind === 'O') i += 1;
+      continue;
+    }
+    if (ch === '\r' || ch === '\n' || ch === '\x03' || ch === '\x15') text = '';
+    else if (ch === '\x7f' || ch === '\b') text = text.slice(0, -1);
+    else if (ch === '\x17') text = text.replace(/\S*\s*$/, '');
+    else if (ch === '\t') continue;                       // completion in most agents, not text
+    else if (ch >= ' ') text += ch;
+  }
+  return text.length > MAX_DRAFT_CHARS ? text.slice(-MAX_DRAFT_CHARS) : text;
+}
+
 const TERMINAL_REPORT = /^(?:\x1b\[(?:[IO]|\??\d+;\d+R|[?>][\d;]*c|0n|\?[\d;]+u)|\x1b\](?:4;\d+|10|11|12);rgb:[\da-f/]+(?:\x07|\x1b\\))+$/i;
 const COLORFGBG_BY_THEME = {
   light: '0;15',
@@ -66,6 +109,7 @@ class AgentSession extends EventEmitter {
     this.lastAgentAt = Number(options.lastAgentAt) || null;
     this.now = options.now || Date.now;
     this.userActivityUntil = 0;
+    this.draftText = '';           // see draftAfterInput
     this.pendingSubmission = null;
     this.colorfgbg = COLORFGBG_BY_THEME[options.theme];
     this.screen = new Screen(this.cols, this.rows);
@@ -613,6 +657,7 @@ class AgentSession extends EventEmitter {
   }
 
   recordNativePrompt(payload) {
+    this.draftText = '';   // whatever was typed has been sent
     const text = this.provider.userText?.(payload);
     if (!text) return;
     const id = this.provider.id === 'claude-code' && typeof payload.prompt_id === 'string'
@@ -648,8 +693,15 @@ class AgentSession extends EventEmitter {
     this.emitProtocol('turn.user', { text });
   }
 
+  // True while the person is typing (a short grace window after each key) or has typed text into the prompt and
+  // not sent it. Automated senders (ask, steer, plugins, monitors) hold off either way: pasting into a half-written
+  // message would mangle it. Spaces and tabs alone don't count as a draft.
   isUserTyping() {
-    return this.now() < this.userActivityUntil;
+    return this.now() < this.userActivityUntil || this.hasUnsentInput();
+  }
+
+  hasUnsentInput() {
+    return /\S/.test(this.draftText);
   }
 
   isSubmitting() {
@@ -679,7 +731,7 @@ class AgentSession extends EventEmitter {
   sendPrompt(text, { fromUser = false, origin = 'agent', requestId = randomUUID() } = {}) {
     const prompt = String(text || '').trim();
     if (!prompt || !this.terminal || this.closed) return false;
-    if (fromUser) this.markUserActivity();
+    if (fromUser) { this.markUserActivity(); this.draftText = ''; }
     else if (this.isUserTyping() || this.isSubmitting()) return false;
     this.endReply('Another request took over this turn.');
     this.flushScreen();
@@ -749,6 +801,7 @@ class AgentSession extends EventEmitter {
     this.inputSeen = true;
     this.flushScreen();
     const input = String(data || '');
+    if (fromUser && input && !this.menu.length && !TERMINAL_REPORT.test(input)) this.draftText = draftAfterInput(this.draftText, input);
     if (input && !this.menu.length && !TERMINAL_REPORT.test(input)) {
       this.rawInputOrigin = fromUser ? 'desktop' : 'agent';
       if (input !== this.provider.interruptInput) this.endReply('Input changed in CliDeck. Check the conversation there.');
@@ -827,6 +880,7 @@ class AgentSession extends EventEmitter {
       protocol: 1,
       provider: this.provider.id,
       name: this.name,
+      draftPending: this.hasUnsentInput(),
       pid: this.terminal?.pid,
       cwd: this.cwd,
       cols: this.cols,
@@ -969,4 +1023,4 @@ class AgentSession extends EventEmitter {
   }
 }
 
-module.exports = { AgentSession, sessionEnvironment };
+module.exports = { draftAfterInput, AgentSession, sessionEnvironment };
