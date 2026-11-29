@@ -29,8 +29,9 @@ async function assertOnTop(page, overlaySelector) {
 }
 
 const DIALOGS = [
-  { name: 'Prompt library', open: '#prompts-btn', overlay: '.pl-overlay' },
-  { name: 'Task Manager', open: '#task-manager', overlay: '.tasks-overlay' },
+  // Since 2.7 the Prompt library and Task Manager open from the sidebar footer's app menu.
+  { name: 'Prompt library', menu: 'Prompt library', overlay: '.pl-overlay' },
+  { name: 'Task Manager', menu: 'Task Manager', overlay: '.tasks-overlay' },
   { name: 'Conversation history', open: '#th-history', overlay: '.hist-overlay' },
 ];
 
@@ -38,7 +39,10 @@ for (const dialog of DIALOGS) {
   test(`${dialog.name} opens on top and closes with Escape`, async (t) => {
     const app = await openApp(t);
     await startShell(app, 'dialogs');
-    await app.page.click(dialog.open);
+    if (dialog.menu) {
+      await app.page.click('#app-menu');
+      await app.page.locator('.menu [role="menuitem"]', { hasText: dialog.menu }).click();
+    } else await app.page.click(dialog.open);
     await app.page.locator(dialog.overlay).waitFor();
     await assertOnTop(app.page, dialog.overlay);
     await app.page.keyboard.press('Escape');
