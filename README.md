@@ -12,7 +12,14 @@ for you to review as they go.
 
 *Projects and sessions on the left; the selected agent's terminal on the right.*
 
-**Google Workspace sign-in warning.** Google is still reviewing the permissions requested by CliDeck’s built-in Google Workspace connection. You may see “Google hasn’t verified this app” during sign-in.
+## What’s new in 2.7
+
+* **Google Workspace.** Ask an agent to find a client’s email, check your calendar and draft a brief in Docs using files from Drive and figures from Sheets. You choose which accounts each agent can use and whether it can make changes.
+* **Monitors.** Ask an agent to tell you when a build finishes, a report changes or a new item arrives. Open Monitors to see recent results, run a check now or pause it.
+* **Chat and voice.** Continue a session in a private Telegram topic, link an agent to a WhatsApp group or talk to Claude and Codex sessions by voice. The voice dashboard shows minutes and estimated cost.
+* **Tabs and history.** Drag sessions and tabs into order, open a document from its notification and return to the terminal when switching sessions. Copy one message or export the whole conversation as text or Markdown.
+* **Workspace controls.** Open tools from the sidebar menu, sort Task Manager by CPU or memory and see when an idle session’s prompt cache may have expired. Toggle word highlighting while a document plays.
+* **Desktop preview.** Build the app from source for native shortcuts, unread badges and desktop notifications. Your agents keep running when you close the window.
 
 ## Quick start
 
@@ -44,7 +51,7 @@ counts, and activity times let you follow many sessions while working in one.
   highlights that stay visible as you scroll. Filter to unread sessions when
   catching up.
 - **Task Manager.** See running processes, CPU and memory use, grouped by project
-  and agent. Open the bar-chart button beside Plugins. Filter, expand child
+  and agent. Open Task Manager from the sidebar footer menu. Filter, expand child
   processes, and stop a selected job after confirmation. It refreshes only while
   open and visible; available on macOS and Linux.
 - **Saved prompts.** Type `//` to reuse a prompt. `{{session_name}}` and
@@ -62,7 +69,7 @@ without resending it and allows later background messages through.
 
 ## Monitors
 
-Ask an agent to watch something, then open **Monitors** beside Task Manager to see
+Ask an agent to watch something, then open **Monitors** from the sidebar footer menu to see
 its checks, findings, errors and delivery status. Pause, resume, check now or
 delete a monitor there. Commands run independently of agent sessions, while the
 CliDeck engine is running and the computer is awake. After upgrading, restart the engine and refresh your browser to use monitors.
@@ -217,7 +224,7 @@ clideck --help
 `CLIDECK_PORT` or `PORT` also sets the port. CliDeck binds to localhost and stores
 its data in `~/.clideck-next` by default. Agent CLIs use their own network connections.
 
-For development: `npm ci`, `npm test`, then `npm start`.
+To run from source, use `npm ci`, then `npm start`.
 
 ## Coming from v1
 
@@ -231,3 +238,5 @@ removed because harnesses provide their own remote access.
 ## License
 
 [MIT](LICENSE)
+
+**Google verification notice.** Google is still reviewing CliDeck’s Workspace permissions. You may see “Google hasn’t verified this app” during sign in.
