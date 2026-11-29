@@ -47,6 +47,7 @@ let order = 0;
 let activeId = null;
 let engineUpdate = null;
 let engineRestart = null;   // {state:'idle'|'waiting'|'restarting', busy:[names], canRestart}
+let monitors = null;              // engine monitors snapshot { list, error } — null until the engine sends one
 let archive = { enabled: false, directory: "" }, archiveStatus = null;
 let pendingLocalCreate = false;     // one-shot: this client just asked to create a session (ws.createSession armed it).
                                     // The next brand-new LIVE session.created adopts selection+focus. Cleared on reset()
@@ -189,6 +190,11 @@ function applyEvent(ev) {
     case "engine.update": engineUpdate = { ...ev }; emit("engine.update", engineUpdate); return;
     case "engine.restart": engineRestart = { ...ev }; emit("engine.restart", engineRestart); return;
     case "engine.storage": emit("engine.storage", ev); return;           // {ok} or {ok:false, code, message, since}
+    case "user.notices": emit("user:notices", ev); return;      // every unread `clideck notify` message (replay)
+    case "user.notice": emit("user:notice", ev); return;        // one new message; ui/user-notices.js shows it
+    case "monitors.updated":
+      monitors = { list: Array.isArray(ev.monitors) ? ev.monitors : [], error: typeof ev.error === "string" ? ev.error : "" };
+      emit("monitors", monitors); return;
     case "config": {
       const c = ev.config || {};
       archive = { enabled: c.archive?.enabled === true, directory: typeof c.archive?.directory === "string" ? c.archive.directory : "" };
@@ -232,6 +238,12 @@ function applyEvent(ev) {
     case "plugin.toast": emit("plugin:toast", ev); return;
     case "plugin.action.result": emit("plugin:actionResult", ev); return;
     case "sessions.saved": emit("saved", ev.success !== false, ev.error || ""); return;
+    case "session.create.result":
+      if (ev.success === false) {
+        pendingLocalCreate = false;
+        emit("session:createRejected", ev.error, ev);
+      }
+      return;
     case "session.dispatch": emit("session:dispatch", ev); return;   // {fromId,fromName,toId,toName}
     case "content.show": emit("content:show", ev); return;   // {sessionId,contentId,kind,name,url} — re-emit only; the engine holds the asset and replays it on connect
     case "content.closed": emit("content:closed", ev); return;   // {sessionId,contentId} — the engine dropped an asset; every client retires that tab, and NONE answers back
@@ -409,7 +421,7 @@ function unreadCount() { let n = 0; for (const s of sessions.values()) if (s.unr
 
 function reset() {
   synced = false; resyncing = false; unconfirmed = new Set(); refreshed = new Map();
-  engineUpdate = null; engineRestart = null;
+  engineUpdate = null; engineRestart = null; monitors = null; emit("monitors", null);
   archive = { enabled: false, directory: "" }; archiveStatus = null;
   if (activeId != null) restoreId = activeId;   // a reset with no open session keeps any earlier pending restore
   sessions.clear(); transcripts.clear(); pluginsList = []; pluginsSeen = false; activeId = null; pendingLocalCreate = false;
@@ -462,6 +474,7 @@ export const store = {
   get archiveStatus() { return archiveStatus; },
   get engineUpdate() { return engineUpdate; },
   get engineRestart() { return engineRestart; },
+  get monitors() { return monitors; },
   get filter() { return filter; },
   get search() { return search; },
   active() { return activeId != null ? sessions.get(activeId) : null; },

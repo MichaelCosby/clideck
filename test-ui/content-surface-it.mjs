@@ -141,6 +141,10 @@ try {
   show({ sessionId: "B", contentId: "vid1", kind: "video", name: "clip.mp4", url: "/content/vid1" });
   await flush();
   ok("other-session video does not steal the pane", !dockVisible());
+  const videoToast = [...document.querySelectorAll(".toast")].find((t) => t.textContent.includes("clip.mp4"));
+  videoToast._fire("click", { target: videoToast }); await flush();
+  ok("clicking that toast opens B on the video itself", store.activeId === "B" && document.querySelector(".cd-tab.on .cd-tab-name")?.textContent === "clip.mp4" && !termVisible());
+  store.select("A"); await flush();
   store.select("B"); await flush();
   ok("but it is waiting there as a tab", tabs().some((t) => t.querySelector(".cd-tab-name").textContent === "clip.mp4"));
 

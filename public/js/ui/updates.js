@@ -67,6 +67,8 @@ function restartControls() {
   root.append(status, row); return root;
 }
 
+// The desktop app's "Check for Updates…" menu item: the same explicit check as the Settings button.
+export function checkForUpdates() { request(false); }
 export function updateControls() {
   const s = store.engineUpdate, root = h("div", "set-update");
   const status = h("div", "set-update-status"); status.setAttribute("role", "status"); status.textContent = detail(s); root.append(status);

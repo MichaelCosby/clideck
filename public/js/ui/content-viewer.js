@@ -59,6 +59,6 @@ function onContent(ev) {
     title: ev.name || (KIND_NOUN[ev.kind] || "Content"),
     body: (KIND_NOUN[ev.kind] || "Content") + " from " + sessionLabel(ev.sessionId),
     iconHtml: ev.kind === "video" ? VID_ICON : ev.kind === "image" ? IMG_ICON : DOC_ICON,
-    onClick: () => { showDocument(ev.sessionId, ev.contentId); store.select(ev.sessionId); },
+    onClick: () => { store.select(ev.sessionId); showDocument(ev.sessionId, ev.contentId); },   // the toast is about THIS document
   });
 }

@@ -17,7 +17,7 @@ function sanitizeProviderEnv(env) {
 }
 
 function ensureHelperExecutable() {
-  if (helperChecked || process.platform !== 'darwin') return;   // node-pty ships spawn-helper for macOS only
+  if (helperChecked || process.platform !== 'darwin') return;
   helperChecked = true;
   const packageDirectory = dirname(require.resolve('node-pty/package.json'));
   const helper = join(
