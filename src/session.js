@@ -110,6 +110,7 @@ class AgentSession extends EventEmitter {
     this.now = options.now || Date.now;
     this.userActivityUntil = 0;
     this.draftText = '';           // see draftAfterInput
+    this.compactPending = false;   // a /compact CliDeck sent, until its compaction hook arrives
     this.pendingSubmission = null;
     this.colorfgbg = COLORFGBG_BY_THEME[options.theme];
     this.screen = new Screen(this.cols, this.rows);
@@ -642,6 +643,16 @@ class AgentSession extends EventEmitter {
         // not move a session that already has a status: the compaction can land mid-turn.
         this.sessionStarted = true;
         if (this.status === null) this.analyzeScreen();
+        // A /compact CliDeck sent opened a turn, but Claude sends no prompt or Stop hook for it, only this one: the
+        // turn would otherwise stay open (busy to ask and plugins) until Claude's idle notice a minute later.
+        if (this.compactPending) {
+          this.compactPending = false;
+          if (this.turnOpen && this.status !== 'working' && !this.menu.length) {
+            this.endReply('The compaction finished.');
+            this.pendingPromptEchoes = [];
+            this.turnOpen = false;
+          }
+        }
       }
       return;
     }
@@ -756,6 +767,7 @@ class AgentSession extends EventEmitter {
 
   submitPrompt(prompt, retryWhenIdle, { origin = 'agent', requestId = randomUUID() } = {}) {
     this.inputSeen = true;
+    this.compactPending = /^\/compact(?:\s|$)/.test(prompt);
     this.rawInputOrigin = '';
     let resolve;
     const completion = new Promise(done => { resolve = done; });
