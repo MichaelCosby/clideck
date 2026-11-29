@@ -131,6 +131,14 @@ fits in the read budget, the request fails explicitly. Omitting
 the argument preserves the existing behavior. Older engines do not enforce it:
 check the running engine capability before relying on the bound.
 
+A live session's snapshot from `getSession()`/`getSessions()` also carries
+`status` (`idle` or `working`, once known), `draftPending` (the person has typed
+text into the prompt and not sent it) and `contextUsage` (the latest reading,
+`null` right after a clear or compaction). While `draftPending` is true, or for a
+few seconds after any keystroke, `sendPrompt` and `submitRequest` refuse rather
+than paste over the person's text. An engine without these fields omits them;
+treat a missing `draftPending` as "cannot tell", not as "no draft".
+
 Return failures to the initiating command: throw an error or return a nonzero
 `exitCode` with diagnostic `stderr`. Await asynchronous work, including browser
 receipts, before completing the handler; broadcasting a client event is not a
