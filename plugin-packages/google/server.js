@@ -1,6 +1,9 @@
 const { randomUUID } = require('node:crypto');
 // Distributed Desktop OAuth app configuration; each user's tokens stay in Gog.
-const DESKTOP_CLIENT = require('./desktop-client.json');
+// This fork does not ship upstream's client file: without it, setup asks for the
+// user's own Desktop app JSON instead of preparing a default client.
+let DESKTOP_CLIENT = null;
+try { DESKTOP_CLIENT = require('./desktop-client.json'); } catch {}
 const { findGog, createRunner } = require('./runner');
 const { Access, accountKey } = require('./access');
 const { createInstaller } = require('./install');
@@ -97,7 +100,7 @@ function createService(api, { runner = createRunner({ env: { ...process.env, GOG
     } catch (error) { state.error = errorMessage(error); state.next.message = state.error; }
     if (state.available) {
       state.setup = await setup.read();
-      if (!state.setup.error && config.client === DEFAULT_CLIENT && !state.setup.clients.some(client => client.name === DEFAULT_CLIENT)) {
+      if (DESKTOP_CLIENT && !state.setup.error && config.client === DEFAULT_CLIENT && !state.setup.clients.some(client => client.name === DEFAULT_CLIENT)) {
         try {
           await setup.action({ action: 'credentials-save', client: DEFAULT_CLIENT, json: JSON.stringify(DESKTOP_CLIENT) });
           state.setup = setup.snapshot();
