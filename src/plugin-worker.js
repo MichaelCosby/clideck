@@ -171,7 +171,10 @@ const api = Object.freeze({
       type: 'session-badge',
       sessionId: String(sessionId || ''),
       badge: badge && typeof badge === 'object'
-        ? { label: String(badge.label ?? ''), icon: String(badge.icon ?? ''), title: String(badge.title ?? '') } : null,
+        ? {
+          label: String(badge.label ?? ''), icon: String(badge.icon ?? ''), title: String(badge.title ?? ''),
+          placement: badge.placement === 'preview' ? 'preview' : undefined, showLabel: badge.showLabel === true || undefined,
+        } : null,
     });
   },
   // Shown by the client that ran the current action, or by every client outside an action.

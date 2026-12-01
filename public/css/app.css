@@ -2077,6 +2077,11 @@ h5.md-h { margin:1.9em 0 .45em; font-size:.94em; font-weight:650; color:var(--di
 .r-plugin-badges { display:inline-flex; flex:0 0 auto; gap:3px; }
 .r-plugin-badges:empty { display:none; }
 .r-plugin-badge { font-size:11px; font-weight:700; line-height:1; color:var(--accent); cursor:default; }
+/* Badges placed on the preview line: a fixed spot at its start, so they line up down the sidebar. */
+.r-line-badges { display:inline-flex; flex:0 0 auto; align-items:center; gap:4px; margin-right:6px; max-width:60%; overflow:hidden; }
+.r-line-badges:empty { display:none; }
+.r-line-badges .r-plugin-badge { display:inline-flex; align-items:center; gap:4px; min-width:0; font-size:12.5px; }
+.r-plugin-badge-label { min-width:0; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--dim); }
 /* Conversation history search stays in the header; narrow screens give it its own row. */
 .hist-search { display:flex; align-items:center; gap:5px; width:260px; max-width:45%; padding:5px 7px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2); }
 .hist-search:focus-within { border-color:var(--accent); }

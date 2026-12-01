@@ -282,6 +282,13 @@ beside its name in the sidebar; `api.setSessionBadge(sessionId, null)` clears it
 plugin's badges disappear when it is disabled or stops. Auto-approve uses it to show
 which sessions it is approving for.
 
+Add `placement: 'preview'` to put the glyph at the start of the session's preview
+line (the second line of its sidebar row) instead of beside the name. Glyphs there
+sit in a fixed column, so they line up down the sidebar; use it for status a user
+scans for. With `showLabel: true` the label follows the glyph on that line, ahead of
+the preview text. The terminal header shows every badge the same way, and older
+CliDeck versions ignore both fields and show the glyph beside the name.
+
 An unrestricted visual application registers a workspace tab backed by a
 sandboxed page under `public/`. A custom viewer registers the namespaced
 kind/MIME pair declared in its manifest and renders inside the existing

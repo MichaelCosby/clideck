@@ -4,7 +4,7 @@
 //
 // Wire messages (engine -> clients):
 //   {type:'plugin.actions', sessionId, actions:[{pluginId, id, label, icon, description, placements}]}
-//   {type:'session.badges', sessionId, badges:[{pluginId, label, icon, title}]}
+//   {type:'session.badges', sessionId, badges:[{pluginId, label, icon, title, placement?, showLabel?}]}
 //   {type:'plugin.toast', pluginId, kind, title, body, toastId?, requestId?}
 //   {type:'plugin.action.result', requestId, pluginId, actionId, sessionId, ok, error?}   (requester only)
 // Both lists are full replacements for that session, sent again whenever they change (empty when cleared).
@@ -20,7 +20,14 @@ function cleanBadge(badge) {
   const label = badge && typeof badge === 'object' ? text(badge.label, 32) : '';
   if (!label) return null;
   const glyph = text(badge.icon, 8);
-  return { label, icon: [...glyph].length <= 2 ? glyph : '', title: text(badge.title, 200) };
+  const clean = { label, icon: [...glyph].length <= 2 ? glyph : '', title: text(badge.title, 200) };
+  // Where the sidebar shows it: beside the name (the default, left out) or at the start of the preview line,
+  // optionally with its label after the glyph.
+  if (badge.placement === 'preview') {
+    clean.placement = 'preview';
+    if (badge.showLabel === true) clean.showLabel = true;
+  }
+  return clean;
 }
 
 class PluginActionHub {

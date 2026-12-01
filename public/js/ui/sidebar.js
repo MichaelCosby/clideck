@@ -688,7 +688,8 @@ function addRow(id) {
   const preview = h("div", "r-preview");
   const bounce = h("span", "r-bounce");            // working animation slot (empty ⇒ collapsed); ptext owns the ellipsis
   const ptext = h("span", "r-ptext", "starting…");
-  preview.append(bounce, ptext);
+  const lineBadges = h("span", "r-line-badges");     // plugin badges placed on the preview line, before the text
+  preview.append(lineBadges, bounce, ptext);
   const badge = h("div", "r-badge", ""); badge.style.display = "none";
   const actions = h("div", "r-actions"); actions.style.display = "none";   // dormant-only: Resume (delete lives in the ▾ menu)
   const resume = h("button", "r-resume-btn", "Resume" + ARROW_ICON); resume.title = "Resume this session";
@@ -701,7 +702,7 @@ function addRow(id) {
   root.append(avatar, name, time, preview, badge, actions, menuBtn);
   g.rowsEl.appendChild(root);
   g.ids.add(id);
-  rows.set(id, { root, avatar, presence, name, nameText, pluginBadges, copyBtn, time, preview, bounce, ptext, badge, actions, groupKey: key, faceSig: f.sig, stopBounce: null, seq: rowSeq++ });
+  rows.set(id, { root, avatar, presence, name, nameText, pluginBadges, lineBadges, copyBtn, time, preview, bounce, ptext, badge, actions, groupKey: key, faceSig: f.sig, stopBounce: null, seq: rowSeq++ });
   root.classList.toggle("muted", !!s.muted);
   g.count.textContent = g.ids.size;
   renderRow(id);
@@ -791,19 +792,27 @@ function clearAll() {
 // message (shells, dormant) — used instead of the live terminal tail, which the user's typing can corrupt.
 function cwdPath(s) { return (s.cwd || "").replace(/^(\/Users\/[^/]+|\/home\/[^/]+)/, "~"); }
 
-// Plugin badges as small glyphs beside the name; the label and tooltip ride on the title for hover/screen readers.
+// Plugin badges as small glyphs beside the name, or at the start of the preview line (where a badge may also
+// show its label); the label and tooltip ride on the title for hover/screen readers.
 function paintRowBadges(r, id) {
   const list = sessionBadges(id);
-  const sig = list.map((b) => [b.pluginId, b.icon, b.label, b.title].join("\u0001")).join("\0");
+  const sig = list.map((b) => [b.pluginId, b.icon, b.label, b.title, b.placement, b.showLabel].join("\u0001")).join("\0");
   if (r.badgeSig === sig) return;
   r.badgeSig = sig;
-  r.pluginBadges.replaceChildren(...list.map((b) => {
-    const mark = h("span", "r-plugin-badge", "");
-    mark.textContent = b.icon || b.label.slice(0, 1);
-    mark.title = b.title ? b.label + " — " + b.title : b.label;
-    mark.setAttribute("aria-label", b.label);
-    return mark;
-  }));
+  const mark = (b) => {
+    const el = h("span", "r-plugin-badge", "");
+    el.title = b.title ? b.label + " — " + b.title : b.label;
+    el.setAttribute("aria-label", b.label);
+    const glyph = b.icon || b.label.slice(0, 1);
+    if (b.placement === "preview" && b.showLabel) {
+      el.append(h("span", "r-plugin-badge-icon", ""), h("span", "r-plugin-badge-label", ""));
+      el.firstChild.textContent = b.icon;
+      el.lastChild.textContent = b.label;
+    } else el.textContent = glyph;
+    return el;
+  };
+  r.pluginBadges.replaceChildren(...list.filter((b) => b.placement !== "preview").map(mark));
+  r.lineBadges.replaceChildren(...list.filter((b) => b.placement === "preview").map(mark));
 }
 
 function renderRow(id) {

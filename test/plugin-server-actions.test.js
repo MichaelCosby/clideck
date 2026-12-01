@@ -156,3 +156,14 @@ test('an engine that starts with no sessions still offers actions for sessions a
   const offered = await waitFor(client.events, (event) => event.type === 'plugin.actions' && event.sessionId === 'late-one');
   assert.deepEqual(offered.actions.map((action) => action.id), ['enable']);
 });
+
+test('a badge may ask for the preview line, with or without its label; anything else stays beside the name', () => {
+  const { cleanBadge } = require('../src/plugin-actions');
+  assert.deepEqual(cleanBadge({ label: 'Done', icon: '✅', title: 't' }), { label: 'Done', icon: '✅', title: 't' });
+  assert.deepEqual(cleanBadge({ label: 'Done', icon: '✅', placement: 'preview' }), { label: 'Done', icon: '✅', title: '', placement: 'preview' });
+  assert.deepEqual(cleanBadge({ label: 'Done', icon: '✅', placement: 'preview', showLabel: true }),
+    { label: 'Done', icon: '✅', title: '', placement: 'preview', showLabel: true });
+  assert.deepEqual(cleanBadge({ label: 'Done', placement: 'header', showLabel: true }), { label: 'Done', icon: '', title: '' },
+    'an unknown placement, and a label request without the preview line, are dropped');
+  assert.deepEqual(cleanBadge({ label: 'Done', placement: 'preview', showLabel: 'yes' }), { label: 'Done', icon: '', title: '', placement: 'preview' });
+});
