@@ -134,3 +134,26 @@ test('content.close suppresses a stale replay before content.show is sent', asyn
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test('files with the same name in different folders open as separate preview tabs', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'clideck-same-name-'));
+  try {
+    const { mkdirSync, writeFileSync } = require('fs');
+    for (const dir of ['a', 'b']) {
+      mkdirSync(join(root, dir));
+      writeFileSync(join(root, dir, 'README.md'), `# ${dir}\n`);
+    }
+    const content = new ContentStore({ maxPerSession: 4 });
+    const first = await content.addOpenFile(SESSION_ID, join(root, 'a', 'README.md'));
+    const second = await content.addFile(SESSION_ID, root, join(root, 'b', 'README.md'));
+    assert.equal(second.replaces, undefined);
+    assert.equal(Object.keys(content.metadata(SESSION_ID)).length, 2);
+    const again = await content.addOpenFile(SESSION_ID, join(root, 'a', 'README.md'));
+    assert.equal(again.replaces, first.contentId);
+    const restored = new ContentStore({ maxPerSession: 4 });
+    restored.restoreSession(SESSION_ID, root, content.metadata(SESSION_ID));
+    assert.equal(Object.keys(restored.metadata(SESSION_ID)).length, 2);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

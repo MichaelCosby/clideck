@@ -194,6 +194,12 @@ function parseRange(value, size) {
   return { start, end };
 }
 
+// A preview tab is replaced by a later one with the same identity: a file by its resolved path
+// (two README.md files in different folders are separate tabs), a payload by its name.
+function tabKey(content) {
+  return content.source === 'file' && content.path ? `file:${content.path}` : `name:${content.name}`;
+}
+
 class ContentStore {
   constructor(options = {}) {
     this.createId = options.createId || randomUUID;
@@ -333,7 +339,7 @@ class ContentStore {
       sessionNames = new Map();
       this.names.set(sessionKey, sessionNames);
     }
-    const replaces = persistent ? sessionNames.get(content.name) : undefined;
+    const replaces = persistent ? sessionNames.get(tabKey(content)) : undefined;
     const count = persistent ? sessionNames.size : sessionEntries.size - sessionNames.size;
     if (!replaces && count >= this.maxPerSession) {
       throw new ContentError(
@@ -358,7 +364,7 @@ class ContentStore {
     this.names.set(sessionKey, sessionNames);
     this.entries.set(contentId, entry);
     sessionEntries.add(contentId);
-    if (persistent) sessionNames.set(content.name, contentId);
+    if (persistent) sessionNames.set(tabKey(content), contentId);
     return this.event(contentId, entry, replaces);
   }
 
@@ -427,7 +433,7 @@ class ContentStore {
     sessionEntries?.delete(id);
     if (!sessionEntries?.size) this.sessions.delete(sessionKey);
     const sessionNames = this.names.get(sessionKey);
-    if (sessionNames?.get(content.name) === id) sessionNames.delete(content.name);
+    if (sessionNames?.get(tabKey(content)) === id) sessionNames.delete(tabKey(content));
     if (!sessionNames?.size) this.names.delete(sessionKey);
     if (content.source === 'payload') {
       const path = this.payloadPath(sessionKey, id);
@@ -499,7 +505,7 @@ class ContentStore {
       sessionNames = new Map();
       this.names.set(sessionId, sessionNames);
     }
-    const replaces = sessionNames.get(content.name);
+    const replaces = sessionNames.get(tabKey(content));
     if (replaces) this.remove(sessionId, replaces);
     this.sessions.set(sessionId, sessionEntries);
     this.names.set(sessionId, sessionNames);
@@ -509,7 +515,7 @@ class ContentStore {
       persistent: true,
     });
     sessionEntries.add(contentId);
-    sessionNames.set(content.name, contentId);
+    sessionNames.set(tabKey(content), contentId);
   }
 
   async getServable(contentId) {
