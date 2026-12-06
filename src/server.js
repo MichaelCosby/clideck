@@ -70,6 +70,7 @@ const { PluginHttp } = require('./plugin-http');
 const { downloadGithubPlugin, formatGithubSource, parseGithubSource } = require('./plugin-github');
 const { MAX_BACKUP_BYTES, createBackup, previewBackup, restoreBackup } = require('./backup');
 
+const { memoryReport } = require('./memory-report');
 const HOOK_ROUTE_RE = /^\/hooks\/([^/]+)\/(start|stop|idle|session-start|session-end|menu|context)$/;
 const MAX_SHOW_REQUEST_BYTES = MAX_CONTENT_BYTES * 6 + 16 * 1024;
 
@@ -1813,6 +1814,16 @@ class HeadlessServer {
       res.setHeader('Cache-Control', 'no-store');
       try { sendJson(res, 200, await this.uiVersion()); }
       catch { sendJson(res, 503, { error: 'ui_version_unavailable' }); }
+      return;
+    }
+    if (req.method === 'GET' && pathname === '/api/debug/memory') {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!isLoopbackAddress(req.socket?.remoteAddress)
+        || !isAllowedWebSocketOrigin(req.headers.origin, req.headers.host, this.host)
+        || req.headers['sec-fetch-site'] === 'cross-site') {
+        sendJson(res, 403, { error: 'local_only' }); return;
+      }
+      sendJson(res, 200, memoryReport(this));
       return;
     }
     if (pathname === '/api/tasks' || pathname === '/api/tasks/stop') {
