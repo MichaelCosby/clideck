@@ -20,6 +20,12 @@ function rowText(row) {
   return output;
 }
 
+// A row as lines() reports it. History rows are stored this way once they scroll off: nothing writes to them
+// again, so they are rendered once instead of on every call.
+function rowLine(row) {
+  return rowText(row).replace(/[ \t]+$/g, '');
+}
+
 function clearCell(row, index) {
   if (row[index] === CONTINUATION) {
     row[index] = undefined;
@@ -49,7 +55,7 @@ class Screen {
   resize(cols, rows) {
     this.cols = Math.max(20, Number(cols || this.cols));
     const nextRows = Math.max(5, Number(rows || this.rows));
-    while (this.screen.length > nextRows) this.history.push(this.screen.shift() || []);
+    while (this.screen.length > nextRows) this.history.push(rowLine(this.screen.shift() || []));
     while (this.screen.length < nextRows) this.screen.push([]);
     for (const row of this.screen) {
       if (row[this.cols] === CONTINUATION) row[this.cols - 1] = undefined;
@@ -69,7 +75,7 @@ class Screen {
 
   scroll(count = 1) {
     for (let index = 0; index < count; index += 1) {
-      this.history.push(this.screen.shift() || []);
+      this.history.push(rowLine(this.screen.shift() || []));
       this.screen.push([]);
     }
     this.y = this.rows - 1;
@@ -245,8 +251,7 @@ class Screen {
   }
 
   lines() {
-    const lines = [...this.history, ...this.screen]
-      .map((row) => rowText(row).replace(/[ \t]+$/g, ''));
+    const lines = this.history.concat(this.screen.map(rowLine));
     while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
     return lines.slice(-this.maxHistoryLines);
   }
