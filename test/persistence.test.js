@@ -293,3 +293,18 @@ test('late clients receive live terminal history before current live state', asy
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test('a closed session\'s history leaves memory but is still served from disk', () => {
+  const dataDir = temporaryDirectory('clideck-next-evict-');
+  const persistence = new SessionPersistence({ dataDir });
+  const session = fakeSession('evict-1');
+  persistence.register(session);
+  persistence.appendHistory(session.id, 'hello\r\n');
+  persistence.markClosed(session);
+  assert.equal(persistence.history.has(session.id), false);
+  assert.equal(persistence.historyTail(session.id), 'hello\r\n');
+  persistence.appendHistory(session.id, 'more');
+  assert.equal(persistence.historyTail(session.id), 'hello\r\nmore');
+  persistence.close();
+  rmSync(dataDir, { recursive: true, force: true });
+});

@@ -598,6 +598,9 @@ class SessionPersistence {
       lastActive: this.now(),
     }, true);
     this.flushHistory(session.id);
+    // A closed session's output is on disk; readHistory loads it again if anyone opens or appends to it. Keeping
+    // up to 2 MiB per dormant session in memory for the engine's lifetime is not worth it.
+    if (!this.unsavedHistory.has(String(session.id))) this.history.delete(String(session.id));
   }
 
   remove(id) {
