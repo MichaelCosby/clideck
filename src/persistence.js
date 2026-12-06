@@ -1,11 +1,14 @@
 const {
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
   renameSync,
   rmSync,
   writeFileSync,
+  writeSync,
 } = require('fs');
 const { homedir } = require('os');
 const { isAbsolute, join } = require('path');
@@ -13,6 +16,7 @@ const { ensurePrivateDataDir } = require('./private-data-dir');
 const { SEQUENCE_OVERHANG, modePreamble, normalizeModes, scanModes } = require('./terminal-modes');
 
 const DEFAULT_DATA_DIR = join(homedir(), '.clideck-next');
+const BLOCK_BYTES = 64 * 1024;
 const DEFAULT_HISTORY_LIMIT = 2 * 1024 * 1024;
 const SAFE_SESSION_ID = /^[a-zA-Z0-9_-]+$/;
 const MAX_SESSION_ASSETS = 20;
@@ -104,11 +108,24 @@ function readRegistry(path) {
   return { text, entries };
 }
 
+// Writes buffers one after another, so a large history is never joined into one allocation first.
+function writeChunks(path, chunks, options) {
+  const fd = openSync(path, 'w', options?.mode ?? 0o666);
+  try {
+    for (const chunk of chunks) {
+      for (let done = 0; done < chunk.length;) done += writeSync(fd, chunk, done, chunk.length - done);
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
 // A failed write (a full disk) leaves no half-written temporary file behind.
 function writeAtomic(path, data, options) {
   const temporary = `${path}.${process.pid}.tmp`;
   try {
-    writeFileSync(temporary, data, options);
+    if (Array.isArray(data)) writeChunks(temporary, data, options);
+    else writeFileSync(temporary, data, options);
     renameSync(temporary, path);
   } catch (error) {
     rmSync(temporary, { force: true });
@@ -126,6 +143,8 @@ class ByteTail {
   constructor(limit, initial = Buffer.alloc(0), meta = null) {
     this.limit = limit;
     this.chunks = [];
+    this.block = null;
+    this.blockUsed = 0;
     this.length = 0;
     this.total = 0;
     this.marks = [];
@@ -144,18 +163,24 @@ class ByteTail {
     return this.total - this.length;
   }
 
+  // Bytes are copied into 64 KB blocks of our own (not Node's shared 8 KB pool, where one small chunk would keep
+  // a whole slab alive) and the kept chunks are views into them. Once full, trimming only moves views along: a
+  // steady stream of output allocates one block per 64 KB and nothing per append.
   append(value) {
-    let buffer = Buffer.isBuffer(value) ? value : Buffer.from(String(value || ''));
+    const buffer = Buffer.isBuffer(value) ? value : Buffer.from(String(value || ''));
     if (!buffer.length) return;
     this.total += buffer.length;
     if (buffer.length >= this.limit) {
       const dropped = [...this.chunks, buffer.subarray(0, buffer.length - this.limit)];
-      this.chunks = [Buffer.from(buffer.subarray(buffer.length - this.limit))];
+      const kept = Buffer.allocUnsafeSlow(this.limit);
+      buffer.copy(kept, 0, buffer.length - this.limit);
+      this.chunks = [kept];
+      this.block = null;
       this.length = this.limit;
       this.dropped(dropped);
       return;
     }
-    this.chunks.push(buffer);
+    this.copyIn(buffer);
     this.length += buffer.length;
     const dropped = [];
     while (this.chunks.length > 1 && this.length - this.chunks[0].length >= this.limit) {
@@ -166,16 +191,35 @@ class ByteTail {
     if (this.length > this.limit) {
       const overflow = this.length - this.limit;
       dropped.push(this.chunks[0].subarray(0, overflow));
-      this.chunks[0] = Buffer.from(this.chunks[0].subarray(overflow));
+      this.chunks[0] = this.chunks[0].subarray(overflow);
       this.length = this.limit;
     }
     if (dropped.length) this.dropped(dropped);
   }
 
+  copyIn(buffer) {
+    let offset = 0;
+    while (offset < buffer.length) {
+      if (!this.block || this.blockUsed >= BLOCK_BYTES) {
+        this.block = Buffer.allocUnsafeSlow(BLOCK_BYTES);
+        this.blockUsed = 0;
+      }
+      const count = Math.min(buffer.length - offset, BLOCK_BYTES - this.blockUsed);
+      buffer.copy(this.block, this.blockUsed, offset, offset + count);
+      const last = this.chunks[this.chunks.length - 1];
+      const continues = last && last.buffer === this.block.buffer
+        && last.byteOffset + last.length === this.block.byteOffset + this.blockUsed;
+      if (continues) this.chunks[this.chunks.length - 1] = this.block.subarray(last.byteOffset - this.block.byteOffset, this.blockUsed + count);
+      else this.chunks.push(this.block.subarray(this.blockUsed, this.blockUsed + count));
+      this.blockUsed += count;
+      offset += count;
+    }
+  }
+
   // Carry the mode changes in trimmed bytes forward, so a replay of what is left can restore them.
   dropped(parts) {
     const removed = Buffer.concat(parts);
-    const overhang = this.chunks[0].subarray(0, SEQUENCE_OVERHANG);
+    const overhang = this.bytes(0, SEQUENCE_OVERHANG);
     this.baseModes = scanModes(this.baseModes, Buffer.concat([removed, overhang]).toString('latin1'), removed.length);
     const start = this.start;
     if (this.marks.length && this.marks[0] < start) this.marks = this.marks.filter((mark) => mark >= start);
@@ -189,14 +233,30 @@ class ByteTail {
     if (this.marks.length > MAX_TURN_MARKS) this.marks.shift();
   }
 
+  // Kept bytes [from, to). Only what the range covers is copied, and nothing when it sits inside one chunk.
+  bytes(from, to) {
+    from = Math.max(0, from);
+    to = Math.min(this.length, to);
+    if (to <= from) return Buffer.alloc(0);
+    const parts = [];
+    let position = 0;
+    for (const chunk of this.chunks) {
+      const end = position + chunk.length;
+      if (end > from && position < to) parts.push(chunk.subarray(Math.max(0, from - position), Math.min(chunk.length, to - position)));
+      position = end;
+      if (position >= to) break;
+    }
+    return parts.length === 1 ? parts[0] : Buffer.concat(parts, to - from);
+  }
+
   buffer() {
-    return Buffer.concat(this.chunks, this.length);
+    return this.bytes(0, this.length);
   }
 
   // Terminal modes in force `offset` bytes into the kept buffer.
   modesAt(offset) {
     if (offset <= 0) return this.baseModes;
-    return scanModes(this.baseModes, this.buffer().subarray(0, offset + SEQUENCE_OVERHANG).toString('latin1'), offset);
+    return scanModes(this.baseModes, this.bytes(0, offset + SEQUENCE_OVERHANG).toString('latin1'), offset);
   }
 
   // Terminal modes in force at the end of the output, scanning only what arrived since the last call. Replaying
@@ -206,14 +266,14 @@ class ByteTail {
     if (this.modesScanned === this.total && this.modes) return this.modes;
     const resume = this.modes && this.modesScanned >= this.start;
     const from = resume ? Math.max(0, this.modesScanned - this.start - SEQUENCE_OVERHANG) : 0;
-    this.modes = scanModes(resume ? this.modes : this.baseModes, this.buffer().subarray(from).toString('latin1'));
+    this.modes = scanModes(resume ? this.modes : this.baseModes, this.bytes(from, this.length).toString('latin1'));
     this.modesScanned = this.total;
     return this.modes;
   }
 
   toString(offset = 0) {
-    const buffer = this.buffer();
-    let start = Math.max(0, Math.min(offset, buffer.length));
+    const buffer = this.bytes(Math.max(0, Math.min(offset, this.length)), this.length);
+    let start = 0;
     while (start < buffer.length && (buffer[start] & 0xc0) === 0x80) start += 1;
     return buffer.subarray(start).toString('utf8');
   }
@@ -512,7 +572,7 @@ class SessionPersistence {
     const history = this.history.get(key);
     if (!path || !history) return;
     try {
-      writeAtomic(path, history.buffer());
+      writeAtomic(path, history.chunks);
       writeAtomic(this.historyMetaPath(key), JSON.stringify(history.meta()));
     } catch (error) {
       this.unsavedHistory.add(key);
