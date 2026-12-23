@@ -8,7 +8,8 @@ const {
   rmSync,
   writeFileSync,
 } = require('fs');
-const { tmpdir } = require('os');
+const http = require('http');
+const { networkInterfaces, tmpdir } = require('os');
 const { join } = require('path');
 const { SessionPersistence } = require('../src/persistence');
 const { ServerLock } = require('../src/server-lock');
@@ -34,6 +35,44 @@ test('a non-loopback bind serves remote browsers but keeps agent routes local', 
   } finally {
     await wide.close();
     await local.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('a bind to one non-loopback address also serves local sessions on 127.0.0.1', async (t) => {
+  const lan = Object.values(networkInterfaces()).flat().find(i => i.family === 'IPv4' && !i.internal)?.address;
+  if (!lan) return t.skip('no non-loopback IPv4 address');
+  const dataDir = mkdtempSync(join(tmpdir(), 'clideck-loopback-too-'));
+  const server = new HeadlessServer({ host: lan, port: 0, dataDir, autoSaveMs: 0 });
+  try {
+    const { port, httpUrl } = await server.listen();
+    assert.equal(httpUrl, `http://${lan}:${port}`, 'browsers keep the bound address');
+    assert.equal(server.sessionUrl(), `http://127.0.0.1:${port}`, 'sessions get loopback');
+    const agents = base => fetch(`${base}/api/session/agents?callerSessionId=x`).then(r => r.status);
+    assert.equal(await agents(server.sessionUrl()), 404, 'agent routes answer local callers');
+    assert.equal(await agents(httpUrl), 403, 'the bound address still refuses them');
+    const socket = new WebSocket(`ws://127.0.0.1:${port}`);
+    await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+    socket.close();
+  } finally {
+    await server.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('a busy 127.0.0.1 port leaves the bound address serving', async (t) => {
+  const lan = Object.values(networkInterfaces()).flat().find(i => i.family === 'IPv4' && !i.internal)?.address;
+  if (!lan) return t.skip('no non-loopback IPv4 address');
+  const busy = http.createServer();
+  await new Promise(resolve => busy.listen(0, '127.0.0.1', resolve));
+  const dataDir = mkdtempSync(join(tmpdir(), 'clideck-loopback-busy-'));
+  const server = new HeadlessServer({ host: lan, port: busy.address().port, dataDir, autoSaveMs: 0 });
+  try {
+    const { httpUrl } = await server.listen();
+    assert.equal(server.sessionUrl(), httpUrl);
+  } finally {
+    await server.close();
+    await new Promise(resolve => busy.close(resolve));
     rmSync(dataDir, { recursive: true, force: true });
   }
 });

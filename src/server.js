@@ -271,7 +271,7 @@ class HeadlessServer {
           || String(entry.cwd).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || 'No project' };
       },
       environment: m => ({ ...process.env, PATH: augmentedPath(),
-        CLIDECK_SESSION_ID: m.creatorSessionId || m.sessionId, CLIDECK_MONITOR_ID: m.id, CLIDECK_URL: this.address().httpUrl,
+        CLIDECK_SESSION_ID: m.creatorSessionId || m.sessionId, CLIDECK_MONITOR_ID: m.id, CLIDECK_URL: this.sessionUrl(),
         CLIDECK_PORT: String(this.port) }),
       onChange: event => this.broadcast(event),
       reportError: value => this.agentErrors.report(value),
@@ -303,15 +303,47 @@ class HeadlessServer {
 
   async listen() {
     await this.pluginManager.start();
+    await this.listenMain();
+    await this.listenLoopback();
+    // Monitors may spawn processes that call back, so they start once sessionUrl() is settled.
+    this.startAutoSave();
+    this.monitors.start?.();
+    this.agentErrors.start();
+    return this.address();
+  }
+
+  // Bound to one non-loopback address, the server never sees its own machine as loopback, so the
+  // loopback-only routes (show, ask, create, plugin commands) would refuse local sessions. Listen on
+  // 127.0.0.1 as well and hand sessions that address. A wildcard or loopback bind already covers it.
+  async listenLoopback() {
+    if (isLoopbackHost(this.host) || isWildcardHost(this.host)) return;
+    const server = http.createServer();
+    for (const event of ['request', 'upgrade']) {
+      server.on(event, (...args) => this.httpServer.emit(event, ...args));
+    }
+    try {
+      await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(this.port, '127.0.0.1', () => { server.off('error', reject); resolve(); });
+      });
+      this.loopbackServer = server;
+    } catch (error) {
+      console.warn(`CliDeck could not also listen on 127.0.0.1:${this.port} (${error.code || error.message}); clideck commands in sessions will be refused.`);
+    }
+  }
+
+  // Where sessions, hooks and monitors on this machine reach the server.
+  sessionUrl() {
+    return this.loopbackServer ? serverUrl('127.0.0.1', this.port) : this.address().httpUrl;
+  }
+
+  listenMain() {
     return new Promise((resolve, reject) => {
       this.httpServer.once('error', reject);
       this.httpServer.listen(this.port, this.host, () => {
         this.httpServer.off('error', reject);
         this.port = this.httpServer.address().port;
-        this.startAutoSave();
-        this.monitors.start?.();
-        this.agentErrors.start();
-        resolve(this.address());
+        resolve();
       });
     });
   }
@@ -734,7 +766,7 @@ class HeadlessServer {
   }
 
   startSession(options, register, createdFields = {}, throwOnError = false) {
-    const session = new AgentSession({ ...options, serverUrl: this.address().httpUrl });
+    const session = new AgentSession({ ...options, serverUrl: this.sessionUrl() });
     this.sessions.set(session.id, session);
     if (register) this.persistence.register(session);
     const onEvent = (event) => {
@@ -2462,6 +2494,12 @@ class HeadlessServer {
         await new Promise((resolve) => {
           this.webSocketServer.close(() => this.httpServer.close(resolve));
         });
+        if (this.loopbackServer) {
+          await new Promise((resolve) => {
+            this.loopbackServer.close(resolve);
+            this.loopbackServer.closeAllConnections();
+          });
+        }
       } finally {
         try {
           this.persistence.close();
