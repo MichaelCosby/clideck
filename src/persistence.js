@@ -87,6 +87,7 @@ function normalizeEntry(value) {
     ...(value.lastFinal && { lastFinal: String(value.lastFinal) }),
     ...(Number(value.lastAgentAt) > 0 && { lastAgentAt: Number(value.lastAgentAt) }),
     ...(value.resumeHandle && { resumeHandle: String(value.resumeHandle) }),
+    ...(value.unused === true && { unused: true }),
     ...(typeof value.modelId === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,99}$/.test(value.modelId) && { modelId: value.modelId }),
     ...(value.transcriptPath && { transcriptPath: String(value.transcriptPath) }),
     ...(value.commandId && { commandId: String(value.commandId) }),
@@ -434,6 +435,7 @@ class SessionPersistence {
       readAloud: session.readAloud === true,
       createdAt: timestamp,
       lastActive: timestamp,
+      ...(session.unused === true && { unused: true }),
       ...(session.commandId && {
         commandId: session.commandId,
         commandLabel: session.commandLabel || '',

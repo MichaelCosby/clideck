@@ -178,6 +178,8 @@ class AgentSession extends EventEmitter {
     this.stopTitleMonitor = () => {};
     this.titleTranscriptPath = '';
     this.resumeHandle = String(this.launchOptions.resumeHandle || '');
+    // Nothing has been sent in this conversation yet, so the agent may have saved nothing to resume.
+    this.unused = !this.resumeHandle || options.unused === true;
     this.resumeOutput = '';
     this.transcriptWaitMs = Number(options.transcriptWaitMs ?? TRANSCRIPT_READY_TIMEOUT_MS);
     this.closeGraceMs = Number(options.closeGraceMs ?? CLOSE_GRACE_MS);
@@ -527,6 +529,12 @@ class AgentSession extends EventEmitter {
     this.lastUpdate = '';
   }
 
+  setUnused(value) {
+    if (this.unused === value) return;
+    this.unused = value;
+    this.emit('unused', value);
+  }
+
   // True when the turn ended with a reply.
   finalizeTurn() {
     if (!this.turnOpen) return false;
@@ -598,7 +606,7 @@ class AgentSession extends EventEmitter {
     if (turnId && this.completedHookTurns.has(turnId)) return;
     // Codex can submit several prompts (including steering) within one turn.
     // Record those before the duplicate-start lifecycle guard.
-    if (route === 'start') this.recordNativePrompt(payload);
+    if (route === 'start') { this.setUnused(false); this.recordNativePrompt(payload); }
     if (turnId && route === 'start' && turnId === this.activeHookTurn) return;
     if (turnId && (route === 'stop' || route === 'idle') && this.activeHookTurn && turnId !== this.activeHookTurn) return;
     this.setModel(this.provider.model?.(payload));
@@ -647,7 +655,8 @@ class AgentSession extends EventEmitter {
         this.contextTranscriptPathActive = '';
         this.setContextUsage(null);
         this.cancelTurn();
-      }
+        this.setUnused(true);
+      } else if (source === 'resume') this.setUnused(false);
       if (source !== 'compact') {
         this.sessionStarted = true;
         this.analyzeScreen();
@@ -807,6 +816,7 @@ class AgentSession extends EventEmitter {
       if (!this.closed && this.pendingSubmission === pending) {
         pending.submitted = true;
         echo.submitted = true;
+        this.setUnused(false);
         this.terminal.write('\r');
         pending.resolve({ ok: true });
         if (!this.submitRetryTimer) this.pendingSubmission = null;

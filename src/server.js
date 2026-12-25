@@ -46,6 +46,7 @@ const { servePluginStatic, serveStatic } = require('./static');
 const { ServerLock } = require('./server-lock');
 const { alreadyRunningLine, nonLoopbackWarning, startupBanner, notifyUpdate } = require('./startup');
 const { TranscriptStore } = require('./transcript-store');
+const { hasNonemptyFile } = require('./transcript-file');
 const { TaskManager } = require('./task-manager');
 const { AskMetrics } = require('./ask-metrics');
 const { Monitors } = require('./monitors');
@@ -557,7 +558,7 @@ class HeadlessServer {
       return null;
     }
     if (!provider) return null;
-    const { providerOptions } = this.resumeLaunch(provider, entry);
+    const { providerOptions, resumed } = this.resumeLaunch(provider, entry);
     return this.startSession({
       id: entry.id,
       provider,
@@ -574,9 +575,16 @@ class HeadlessServer {
       muted: entry.muted,
       readAloud: entry.readAloud,
       lastAgentAt: entry.lastAgentAt,
-      contextTranscriptPath: entry.transcriptPath,
+      contextTranscriptPath: resumed ? entry.transcriptPath : '',
+      unused: entry.unused === true,
       ...(hasProjectId(entry) && { projectId: entry.projectId }),
     }, false);
+  }
+
+  // Claude saves a conversation with its first message, so resuming one never used fails with "No conversation
+  // found". Only a session recorded as unused qualifies; a missing file alone could be a real conversation.
+  startsFresh(provider, entry) {
+    return Boolean(provider?.requiresResumeTranscript && entry.unused === true && !hasNonemptyFile(entry.transcriptPath));
   }
 
   resumeLaunch(provider, entry) {
@@ -584,7 +592,7 @@ class HeadlessServer {
     delete providerOptions.resumeHandle;
     // Native CLIs resolve their own conversation IDs. A missing cached transcript
     // path (notably after a v1 import) must never silently turn Resume into New.
-    const resumed = Boolean(entry.resumeHandle
+    const resumed = Boolean(entry.resumeHandle && !this.startsFresh(provider, entry)
       && (provider.id !== 'custom-command' || provider.canResume));
     if (resumed) providerOptions.resumeHandle = entry.resumeHandle;
     // Back on the model it was last using (Claude would otherwise use the one the conversation started with).
@@ -749,7 +757,8 @@ class HeadlessServer {
       muted: session.muted,
       readAloud: session.readAloud,
       lastAgentAt: session.lastAgentAt,
-      contextTranscriptPath: entry?.transcriptPath,
+      contextTranscriptPath: resumed ? entry?.transcriptPath : '',
+      unused: entry?.unused === true,
       ...(hasProjectId(session) && { projectId: session.projectId }),
     };
 
@@ -779,6 +788,9 @@ class HeadlessServer {
     const session = new AgentSession({ ...options, serverUrl: this.sessionUrl() });
     this.sessions.set(session.id, session);
     if (register) this.persistence.register(session);
+    else if ((this.persistence.get(session.id)?.unused === true) !== session.unused) {
+      this.persistence.update(session.id, { unused: session.unused }, true);
+    }
     const onEvent = (event) => {
       if (event.type === 'session.created' || (event.type === 'status' && event.state === 'idle')) {
         this.monitors.sessionReady?.(session.id);
@@ -829,6 +841,7 @@ class HeadlessServer {
       this.persistence.recordResumeMetadata(session.id, metadata);
       this.archive.hook(session, 'resume-metadata', {}, metadata);
     });
+    session.on('unused', (unused) => this.persistence.update(session.id, { unused }, true));
     session.on('title', (title) => this.applyAgentTitle(session, title));
     try {
       session.start(createdFields);

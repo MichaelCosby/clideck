@@ -11,9 +11,11 @@ function createSessionDelivery(server, now = Date.now) {
     let session = server.sessions.get(entry.id);
     if (!session || session.closed) {
       if (!delivery.resumeSession) return { state: 'waiting', retryAfterMs: 60_000, message: 'Session stopped. Resume it, or enable “Resume stopped session”.' };
-      if (!entry.resumeHandle) return { state: 'error', message: 'No saved conversation to resume. Open the session manually first.' };
+      // A session never used has no conversation to lose: it opens with a new one, and so a new native ID.
+      const fresh = server.startsFresh?.(getProvider(entry.provider), entry) === true;
+      if (!entry.resumeHandle && !fresh) return { state: 'error', message: 'No saved conversation to resume. Open the session manually first.' };
       if (delivery.pending.resumeAttemptAt) return { state: 'error', message: 'Automatic resume did not stay open. Open the session manually; another resume will not be attempted for this finding.' };
-      checkpoint({ resumeAttemptAt: now(), resumeHandle: entry.resumeHandle });
+      checkpoint({ resumeAttemptAt: now(), ...(!fresh && { resumeHandle: entry.resumeHandle }) });
       session = server.resumeSession(entry.id);
       if (!session) return { state: 'error', message: 'Could not resume the saved session. Open it manually.' };
     }

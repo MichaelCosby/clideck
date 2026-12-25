@@ -102,10 +102,26 @@ test('dormant resume reuses metadata and falls back to a fresh provider launch w
     assert.equal(server.resumeSession(gemini.id).id, gemini.id);
     assert.equal(captured[5].options.providerOptions.resumeHandle, 'gemini-native');
 
+    // Never used: opens new instead of failing to resume. Once a transcript exists, it resumes.
+    const unused = { ...registrySession('unused'), unused: true };
+    const unusedTranscript = join(dataDir, 'unused.jsonl');
+    server.persistence.register(unused);
+    server.persistence.recordResumeMetadata(unused.id, { handle: 'unused-native', transcriptPath: unusedTranscript });
+    assert.equal(server.resumeSession(unused.id).id, unused.id);
+    assert.equal(Object.hasOwn(captured[6].options.providerOptions, 'resumeHandle'), false);
+    assert.equal(captured[6].options.contextTranscriptPath, '');
+    writeFileSync(unusedTranscript, '{}\n');
+    server.resumeSession(unused.id);
+    assert.equal(captured[7].options.providerOptions.resumeHandle, 'unused-native');
+    server.persistence.update(unused.id, { unused: false });
+    rmSync(unusedTranscript);
+    server.resumeSession(unused.id);
+    assert.equal(captured[8].options.providerOptions.resumeHandle, 'unused-native', 'a used session whose file is gone still asks the agent');
+
     server.sessions.set(native.id, { closed: false });
     assert.equal(server.resumeSession(native.id), null);
     assert.equal(server.resumeSession('unknown-session'), null);
-    assert.equal(captured.length, 6);
+    assert.equal(captured.length, 9);
     server.sessions.clear();
   } finally {
     await server.close();
