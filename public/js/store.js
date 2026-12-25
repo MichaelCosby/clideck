@@ -87,6 +87,7 @@ let historyPrompts = 3;            // config.historyPrompts — open a session t
 let sessionSort = "status";        // config.sessionSort status|manual — how rows inside a project are ordered
 let switchToAgentTabs = "first";   // config.switchToAgentTabs always|first|never — when a tab an agent opens comes to the front
 let confirmClose = true;            // config.confirmClose — gate the session-delete confirm (Settings General)
+let allowedHosts = [];              // config.allowedHosts — extra hostnames CliDeck answers to
 let defaultCwd = "";                // config.defaultCwd — default working dir for new sessions
 let about = {};                     // config.about {name,timeZone,notes} — the About me profile (Settings ▸ General).
                                     // A MISSING or BLANK field means "not shared": the engine never invents one.
@@ -219,6 +220,7 @@ function applyEvent(ev) {
       switchToAgentTabs = ["always", "first", "never"].includes(c.switchToAgentTabs) ? c.switchToAgentTabs : "first";
       sessionSort = c.sessionSort === "manual" ? "manual" : "status";
       confirmClose = c.confirmClose !== false;                          // default ON; false → delete skips the confirm
+      allowedHosts = Array.isArray(c.allowedHosts) ? c.allowedHosts.filter((n) => typeof n === "string" && n) : [];
       defaultCwd = typeof c.defaultCwd === "string" ? c.defaultCwd : "";
       about = (c.about && typeof c.about === "object" && !Array.isArray(c.about)) ? { ...c.about } : {};
       // ABSENT vs present-but-empty is the whole gate here, so it is preserved rather than defaulted to {}.
@@ -536,6 +538,7 @@ export const store = {
   setSessionSort(mode) { sessionSort = mode === "manual" ? "manual" : "status"; emit("config"); },
   setHistoryPrompts(n) { historyPrompts = n; emit("config"); },
   get confirmClose() { return confirmClose; },
+  get allowedHosts() { return allowedHosts; },
   get defaultCwd() { return defaultCwd; },
   // About me (config.about) + onboarding state (config.onboarding). Optimistic writes emit "config" so the
   // open Settings pane and the tour see an edit immediately; the engine echoes {type:'config'} to re-affirm.

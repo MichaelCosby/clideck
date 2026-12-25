@@ -287,6 +287,7 @@ export function connectWs() {
     let ev; try { ev = JSON.parse(m.data); } catch { return; }
     lastPong = Date.now();
     if (ev.type === "pong") return;
+    if (ev.type === "config.update.result" && ev.code === "hostname_in_use") toast.error({ title: "Allowed hostnames", body: ev.error, duration: 8000 });
     store.applyEvent(ev);
   };
   ws.onclose = () => {

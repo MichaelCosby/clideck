@@ -1,12 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const http = require('http');
 const { mkdtempSync, rmSync } = require('fs');
 const { tmpdir } = require('os');
 const { join } = require('path');
 const WebSocket = require('ws');
 const { hasValidControlFields } = require('../src/control');
-const { isAllowedWebSocketOrigin, isLoopbackAddress, isLoopbackHost } = require('../src/security');
-const { HeadlessServer } = require('../src/server');
+const { isAllowedHost, isAllowedWebSocketOrigin, isLoopbackAddress, isLoopbackHost } = require('../src/security');
+const { HeadlessServer, parseArgs } = require('../src/server');
 
 function openSocket(url, options) {
   const socket = new WebSocket(url, options);
@@ -148,6 +149,72 @@ test('hostile browser origins cannot upgrade to WebSocket', async (context) => {
   assert.match(error.message, /Unexpected server response: 401/);
   const ownOrigin = await openSocket(address.url, { headers: { Origin: address.httpUrl } });
   ownOrigin.close();
+});
+
+test('only expected hostnames are served', () => {
+  for (const host of [undefined, '10.0.0.5:4000', '[::1]:4000', 'localhost:4000', 'app.localhost', 'MyBox:4000', 'deck.example.com']) {
+    assert.equal(isAllowedHost(host, 'mybox', ['deck.example.com']), true, String(host));
+  }
+  for (const host of ['hostile.example:4000', '10.0.0.5.hostile.example', 'localhost.hostile.example', 'x.deck.example.com', 'a b']) {
+    assert.equal(isAllowedHost(host, 'mybox', ['deck.example.com']), false, host);
+  }
+  assert.deepEqual(parseArgs(['--allowed-host', 'Deck.example.com, other'], {}).allowedHosts, ['deck.example.com', 'other']);
+  assert.throws(() => parseArgs(['--allowed-host', 'https://deck.example.com'], {}), /without http/);
+});
+
+test('a rebound hostname reaches neither HTTP nor WebSocket on a non-loopback bind', async (context) => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'clideck-rebind-'));
+  const server = new HeadlessServer({ host: '0.0.0.0', port: 0, dataDir, autoSaveMs: 0, allowedHosts: ['deck.example.com'] });
+  context.after(async () => {
+    await server.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+  const { port, url } = await server.listen();
+  const status = host => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: '/api/session/backup', headers: { Host: host } },
+      res => { res.resume(); resolve(res.statusCode); }).on('error', reject);
+  });
+  const headers = name => ({ headers: { Host: `${name}:${port}`, Origin: `http://${name}:${port}` } });
+
+  assert.equal(await status(`hostile.example:${port}`), 403);
+  await assert.rejects(openSocket(url, headers('hostile.example')), /401/);
+  assert.equal(await status(`deck.example.com:${port}`), 200);
+  (await openSocket(url, headers('deck.example.com'))).close();
+  assert.equal(await status(`127.0.0.1:${port}`), 200);
+});
+
+test('saved hostnames apply at once, survive a restart, and cannot lock out the page saving them', async (context) => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'clideck-saved-hosts-'));
+  let server = new HeadlessServer({ host: '0.0.0.0', port: 0, dataDir, autoSaveMs: 0 });
+  context.after(async () => {
+    await server.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+  let { url } = await server.listen();
+  const viaProxy = { headers: { Host: 'deck.example.com', Origin: 'https://deck.example.com' } };
+  const save = (socket, allowedHosts) => new Promise((resolve) => {
+    socket.on('message', function listen(raw) {
+      const event = JSON.parse(raw);
+      if (event.type !== 'config' && event.type !== 'config.update.result') return;
+      socket.off('message', listen);
+      resolve(event);
+    });
+    socket.send(JSON.stringify({ type: 'config.update', config: { allowedHosts } }));
+  });
+
+  await assert.rejects(openSocket(url, viaProxy), /401/);
+  const local = await openSocket(url);
+  assert.equal((await save(local, ['https://deck.example.com'])).code, 'invalid_config');
+  assert.deepEqual((await save(local, ['deck.example.com'])).config.allowedHosts, ['deck.example.com']);
+  const proxied = await openSocket(url, viaProxy);
+  assert.equal((await save(proxied, [])).code, 'hostname_in_use');
+  assert.deepEqual((await save(proxied, ['deck.example.com', 'other'])).config.allowedHosts, ['deck.example.com', 'other']);
+  proxied.close(); local.close();
+
+  await server.close();
+  server = new HeadlessServer({ host: '0.0.0.0', port: 0, dataDir, autoSaveMs: 0 });
+  ({ url } = await server.listen());
+  (await openSocket(url, viaProxy)).close();
 });
 
 test('ask rejects hostile browser origins and allows originless CLI requests', async (context) => {

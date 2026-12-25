@@ -9,6 +9,7 @@ const { ensurePrivateDataDir } = require('./private-data-dir');
 const { isValidProfile, mergeProfile } = require('./user-profile');
 const { isValidOnboarding, mergeOnboarding } = require('./onboarding');
 const { AGENT_GUIDANCE_LEVELS } = require('./agent-session-guide');
+const { isHostname } = require('./security');
 
 // When a tab an agent opens comes to the front: whenever it is shown, the first time only, or never.
 const TAB_SWITCH_MODES = Object.freeze(['always', 'first', 'never']);
@@ -206,6 +207,9 @@ function isValidConfigPatch(value) {
         || typeof source !== 'string' || !source || source.length > 500 || source.includes('\0')))) {
     return false;
   }
+  if (value.allowedHosts !== undefined
+    && (!Array.isArray(value.allowedHosts) || value.allowedHosts.length > 50
+      || !value.allowedHosts.every(isHostname))) return false;
   if (value.agentGuidance !== undefined && !AGENT_GUIDANCE_LEVELS.includes(value.agentGuidance)) return false;
   if (value.switchToAgentTabs !== undefined && !TAB_SWITCH_MODES.includes(value.switchToAgentTabs)) return false;
   if (value.sessionSort !== undefined && !SESSION_SORT_MODES.includes(value.sessionSort)) return false;
@@ -240,6 +244,11 @@ class ConfigStore {
     if (!existsSync(this.path)) return clone(DEFAULT_CONFIG);
     try {
       const value = JSON.parse(readFileSync(this.path, 'utf8'));
+      // An older engine stores this key unchecked, and one bad name must not discard every other setting.
+      if (isObject(value) && value.allowedHosts !== undefined && !isValidConfigPatch({ allowedHosts: value.allowedHosts })) {
+        console.warn(`Ignoring invalid allowedHosts in ${this.path}.`);
+        delete value.allowedHosts;
+      }
       if (!isValidConfigPatch(value)) return clone(EMPTY_CONFIG);
       const document = { ...clone(EMPTY_CONFIG), ...value };
       return jsonSize(document) <= MAX_CONFIG_BYTES ? document : clone(EMPTY_CONFIG);

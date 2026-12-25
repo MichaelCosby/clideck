@@ -13,6 +13,24 @@ function isAllowedWebSocketOrigin(origin, host, bindHost) {
   }
 }
 
+// A website can point its own hostname at this machine (DNS rebinding); its pages then count as same-origin
+// and the Origin check passes. The browser still sends that hostname as Host, so only expected names are
+// served. IP literals can't be rebound, and browsers always send Host, so its absence means a local tool.
+function isAllowedHost(host, bindHost, allowedHosts = []) {
+  if (!host) return true;
+  let name;
+  try { name = new URL(`http://${host}`).hostname.toLowerCase(); } catch { return false; }
+  return isIP(name.replace(/^\[|\]$/g, '')) !== 0
+    || name === 'localhost' || name.endsWith('.localhost')
+    || name === String(bindHost || '').trim().toLowerCase()
+    || allowedHosts.includes(name);
+}
+
+// A plain lowercase hostname: no scheme, port or path.
+function isHostname(value) {
+  return typeof value === 'string' && value.length <= 253 && /^[a-z0-9_.-]+$/.test(value);
+}
+
 function isLoopbackHost(host) {
   const value = String(host || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
   if (value === 'localhost' || value === '::1') return true;
@@ -30,4 +48,4 @@ function isLoopbackAddress(address) {
     || value.startsWith('127.') || value.startsWith('::ffff:127.');
 }
 
-module.exports = { isAllowedWebSocketOrigin, isLoopbackAddress, isLoopbackHost, isWildcardHost };
+module.exports = { isAllowedHost, isAllowedWebSocketOrigin, isHostname, isLoopbackAddress, isLoopbackHost, isWildcardHost };

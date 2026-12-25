@@ -38,7 +38,7 @@ const {
   parsePromptRequest,
 } = require('./prompt-coordinator');
 const { getProvider, listProviders } = require('./providers');
-const { isAllowedWebSocketOrigin, isLoopbackAddress, isLoopbackHost, isWildcardHost } = require('./security');
+const { isAllowedHost, isAllowedWebSocketOrigin, isHostname, isLoopbackAddress, isLoopbackHost, isWildcardHost } = require('./security');
 const { isSessionWorking, listSessionAgents, resolveLiveCaller } = require('./session-agents');
 const { RestartCoordinator, reexec, takeResumeList } = require('./restart');
 const { servePluginStatic, serveStatic } = require('./static');
@@ -140,6 +140,7 @@ function sendPromptResult(res, result) {
 class HeadlessServer {
   constructor(options = {}) {
     this.host = options.host || '127.0.0.1';
+    this.allowedHosts = options.allowedHosts || [];   // extra hostnames from --allowed-host; config.allowedHosts adds more
     this.port = Number(options.port ?? 4000);
     this.cwd = options.cwd || process.cwd();
     this.commands = {
@@ -295,7 +296,8 @@ class HeadlessServer {
       // Small frames (keystroke echoes) skip compression to keep typing latency flat.
       perMessageDeflate: { threshold: 1024, zlibDeflateOptions: { level: 3 } },
       verifyClient: ({ origin, req }) => (
-        isAllowedWebSocketOrigin(origin, req.headers.host, this.host)
+        this.hostAllowed(req.headers.host)
+        && isAllowedWebSocketOrigin(origin, req.headers.host, this.host)
       ),
     });
     this.webSocketServer.on('connection', (socket, req) => this.handleConnection(socket, req));
@@ -358,6 +360,12 @@ class HeadlessServer {
   // authenticating proxy) opens them to remote browsers, still gated by the Origin check.
   browserClientAllowed(req) {
     return isLoopbackAddress(req.socket?.remoteAddress) || !isLoopbackHost(this.host);
+  }
+
+  // Saved hostnames are read per request, so a change applies at once and survives a restart in place.
+  hostAllowed(hostHeader, saved) {
+    return isAllowedHost(hostHeader, this.host, this.allowedHosts)
+      || isAllowedHost(hostHeader, this.host, saved || this.configStore.get().allowedHosts);
   }
 
   address() {
@@ -1213,6 +1221,11 @@ class HeadlessServer {
         error.code = 'reserved_config_key';
         throw error;
       }
+      if (Array.isArray(patch.allowedHosts) && !this.hostAllowed(socket.requestHost, patch.allowedHosts)) {
+        const error = new Error(`Not saved: you are using CliDeck through ${socket.requestHost}, and this list would lock you out.`);
+        error.code = 'hostname_in_use';
+        throw error;
+      }
       this.broadcastConfig(this.configStore.update(patch));
     } catch (error) {
       this.sendControlResult(socket, {
@@ -1371,6 +1384,7 @@ class HeadlessServer {
   handleConnection(socket, req) {
     // A browser that asks for lazy history fetches each session's output when it opens it (session.history)
     // instead of receiving every session's history on connect.
+    socket.requestHost = req?.headers?.host;
     socket.lazyHistory = /[?&]history=lazy(?:&|$)/.test(String(req?.url || ''));
     if (this.closing) {
       socket.close();
@@ -1786,6 +1800,11 @@ class HeadlessServer {
   }
 
   async handleHttp(req, res) {
+    if (!this.hostAllowed(req.headers.host)) {
+      sendJson(res, 403, { ok: false, error: 'host_forbidden',
+        message: 'CliDeck does not answer to this hostname. Open it by IP address or localhost and add the name under Settings → General → Network, or start it with --allowed-host <hostname>.' });
+      return;
+    }
     const pathname = String(req.url || '').split('?')[0];
     if (await handleMonitorHttp(this, req, res, readJson, sendJson)) return;
     if (await handleAgentErrorHttp(this, req, res, readJson, sendJson)) return;
@@ -2515,13 +2534,20 @@ class HeadlessServer {
 
 function parseArgs(argv, env = process.env) {
   const options = {};
-  const flags = { '--port': 'port', '--host': 'host', '--cwd': 'cwd', '--command': 'command', '--data-dir': 'dataDir' };
+  const flags = { '--port': 'port', '--host': 'host', '--cwd': 'cwd', '--command': 'command', '--data-dir': 'dataDir',
+    '--allowed-host': 'allowedHosts' };
   for (let index = 0; index < argv.length; index += 1) {
     const [flag, ...inline] = argv[index].split('=');
     if (!flags[flag]) throw new Error(`Unknown option: ${flag}`);
     const value = inline.length ? inline.join('=') : argv[++index];
     if (!value || value.startsWith('--')) throw new Error(`${flag} requires a value.`);
     options[flags[flag]] = value;
+  }
+  if (options.allowedHosts) {
+    options.allowedHosts = options.allowedHosts.split(',').map(name => name.trim().toLowerCase());
+    if (!options.allowedHosts.every(isHostname)) {
+      throw new Error('--allowed-host takes hostnames separated by commas, without http:// or a port.');
+    }
   }
   const port = options.port ?? (env.CLIDECK_PORT || env.PORT);
   if (port !== undefined) {

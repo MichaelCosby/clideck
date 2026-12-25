@@ -14,7 +14,7 @@ const MAX_TIMEOUT_TEXT = `${MAX_TIMEOUT_MS / 3_600_000}h`;
 function usage(pluginCommands = []) {
   const lines = [
     'Usage:',
-    '  clideck [--port <port>] [--host <host>] [--data-dir <folder>]',
+    '  clideck [--port <port>] [--host <host>] [--allowed-host <names>] [--data-dir <folder>]',
     '  clideck --version',
     '  clideck agents [--group | --all] [--json] [--url <url>]',
     '  clideck create [--provider <id> | --command <id>] [--name <name>] [--cwd <path>] [--project <name>] [--json] [--url <url>]',
@@ -40,6 +40,7 @@ function usage(pluginCommands = []) {
     '  clideck notify "<short message>" [--json]',
     '',
     'Running clideck starts the local engine on port 4000; --port, CLIDECK_PORT, or PORT overrides it.',
+    'With --host, browsers can use an IP address, localhost or the --host name; --allowed-host adds other hostnames (comma-separated), such as a reverse proxy\'s, as does Settings → General → Network.',
     'Agents lists current-project sessions, including dormant (stopped) ones; --group adds the other projects in your project group; --all groups every project.',
     'Use current addresses from agents, not old handoffs. last-active is recorded activity, not a shutdown time.',
     'Create starts a sibling session; by default it uses your own agent, working directory, and project.',
@@ -700,7 +701,7 @@ async function runAnnotate(args, env, io) {
 }
 
 async function run(args, env = process.env, io = process) {
-  if (args.length === 0 || ['--port', '--host', '--data-dir', '--cwd', '--command'].includes(args[0].split('=')[0])) {
+  if (args.length === 0 || ['--port', '--host', '--allowed-host', '--data-dir', '--cwd', '--command'].includes(args[0].split('=')[0])) {
     return require('./server').main(args, env);
   }
   if (args.length === 1 && ['--version', '-v'].includes(args[0])) {

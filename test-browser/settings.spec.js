@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { assertMenuClickable, closeBrowser, openApp } = require('./harness');
+const { assertMenuClickable, closeBrowser, openApp, waitFor } = require('./harness');
 
 test.after(closeBrowser);
 
@@ -55,5 +55,22 @@ test('a custom agent\'s icon menu opens above Settings and changes the icon', as
   assert.ok(await icons.count() > 1, 'icons are offered');
   await icons.nth(1).click();
   assert.notEqual(await app.page.locator('.set-card-ic').first().innerHTML(), before, 'the icon changed');
+  app.assertNoErrors();
+});
+
+test('allowed hostnames save on Enter, and a URL is refused with a reason', async (t) => {
+  const app = await openApp(t);
+  await openSettings(app.page, 'General');
+  const input = app.page.locator('#allowed-hosts');
+  const warning = app.page.locator('.set-agent-arg-warning', { hasText: 'Not saved' });
+  await input.fill('https://deck.example.com');
+  await input.press('Enter');
+  await warning.waitFor();
+  assert.equal(app.server.configStore.get().allowedHosts, undefined);
+  await input.fill('Deck.example.com, other');
+  await input.press('Enter');
+  await waitFor(() => app.server.configStore.get().allowedHosts?.join() === 'deck.example.com,other', 'the hostnames to be saved');
+  await waitFor(async () => await app.page.locator('#allowed-hosts').inputValue() === 'deck.example.com, other', 'the saved list to show');
+  assert.equal(await warning.isVisible(), false);
   app.assertNoErrors();
 });

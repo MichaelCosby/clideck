@@ -224,6 +224,10 @@ clideck --help
 `CLIDECK_PORT` or `PORT` also sets the port. CliDeck binds to localhost and stores
 its data in `~/.clideck-next` by default. Agent CLIs use their own network connections.
 
+With `--host`, open CliDeck by IP address, `localhost`, or the name given to `--host`. Other hostnames are
+refused so a website can't point its own name at CliDeck. Allow yours, such as a reverse proxy's, under
+**Settings → General → Network**, or with `--allowed-host deck.example.com` (comma-separated for several).
+
 To run from source, use `npm ci`, then `npm start`.
 
 ## Coming from v1

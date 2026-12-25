@@ -205,3 +205,15 @@ test('sessionSort accepts status or manual, and project sessionOrder survives a 
   assert.equal(isValidConfigPatch({ sessionSort: true }), false);
   assert.equal(isValidConfigPatch({ projects: [{ id: 'p', name: 'P', path: '/p', color: '', collapsed: false, sessionOrder: ['a', 'b'] }] }), true);
 });
+
+test('an invalid saved hostname list is dropped without losing the other settings', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'clideck-bad-hosts-'));
+  try {
+    writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ defaultCwd: '/tmp/project', allowedHosts: ['https://x'] }));
+    const config = new ConfigStore({ dataDir }).get();
+    assert.equal(config.defaultCwd, '/tmp/project');
+    assert.equal(config.allowedHosts, undefined);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

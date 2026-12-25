@@ -257,6 +257,8 @@ function renderGeneral() {
   beh.append(paste);
   els.body.append(beh);
 
+  renderNetwork();
+
   // Say what is in the file, in the row. A backup nobody understands the scope of is a backup nobody trusts.
   const data = section("Backup & restore", "data");
   const backupRow = h("div", "set-row backup-row");
@@ -274,6 +276,37 @@ function renderGeneral() {
     "A short tour of CliDeck. Tips you have already dismissed stay dismissed.",
     "Start", () => import("./tour.js").then(({ startTour }) => startTour({ replay: true }))));
   els.body.append(started);
+}
+
+// Saved on Enter or blur, never per keystroke: a half-typed name would replace the working one.
+function renderNetwork() {
+  const sec = section("Network", "network");
+  const field = h("div", "set-field");
+  const label = h("label", "set-field-l", "Allowed hostnames"); label.htmlFor = "allowed-hosts";
+  const input = h("input", "set-input mono"); input.id = "allowed-hosts";
+  input.value = hostsDraft == null ? store.allowedHosts.join(", ") : hostsDraft;
+  input.placeholder = "deck.example.com"; input.spellcheck = false; input.autocomplete = "off";
+  const hint = h("div", "set-hint", "Only needed if you open CliDeck by a name, such as a reverse proxy's. IP addresses and localhost always work. Separate several with commas.");
+  hint.id = "allowed-hosts-hint";
+  const warning = h("div", "set-agent-arg-warning", "Not saved. Enter hostnames only, without http:// or a port."); warning.setAttribute("role", "status");
+  input.setAttribute("aria-describedby", hint.id);
+  warning.hidden = hostsDraft == null || parseHosts(hostsDraft) !== null;
+  input.addEventListener("input", () => { hostsDraft = input.value; });
+  input.addEventListener("change", () => { warning.hidden = flushHosts(); });
+  field.append(label, input, warning, hint); sec.append(field); els.body.append(sec);
+}
+function parseHosts(text) {
+  const names = [...new Set(text.toLowerCase().split(/[\s,]+/).filter(Boolean))];
+  return names.length <= 50 && names.every((n) => n.length <= 253 && /^[a-z0-9_.-]+$/.test(n)) ? names : null;
+}
+// False when the draft isn't valid; it is kept so it can be corrected.
+function flushHosts() {
+  if (hostsDraft == null) return true;
+  const names = parseHosts(hostsDraft);
+  if (!names) return false;
+  hostsDraft = null;
+  if (names.join() !== store.allowedHosts.join()) updateConfig({ allowedHosts: names });
+  return true;
 }
 
 // ── About me ────────────────────────────────────────────────────────────────
@@ -832,7 +865,7 @@ function serialize() {
 function allValid(list) { return list.every((c) => c.label && c.command && /^[A-Za-z0-9_-]{1,100}$/.test(c.id)); }
 // A hand-rolled debounce (not util.debounce) so teardown can FLUSH a pending edit before nulling cmds.
 let saveTimer = null;
-let cwdTimer = null, cwdDraft = null;
+let cwdTimer = null, cwdDraft = null, hostsDraft = null;
 const pendingPluginEdits = new Map();
 function flushCwd() {
   clearTimeout(cwdTimer); cwdTimer = null;
@@ -841,7 +874,7 @@ function flushCwd() {
   updateConfig({ defaultCwd: value });
 }
 function flushSettingsEdits() {
-  flushSave(); flushAbout(); flushCwd();
+  flushSave(); flushAbout(); flushCwd(); flushHosts();
   for (const commit of [...pendingPluginEdits.values()]) commit();
 }
 async function prepareBackup() {
