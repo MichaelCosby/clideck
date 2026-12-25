@@ -33,6 +33,16 @@ test('a busy agent shows its current task on one line, and only while the turn l
   assert.doesNotMatch(formatAgents([row()]), /Writing tests|Fix the parser/);
 });
 
+test('what Claude writes updates the task, but its tool progress line does not', (t) => {
+  const { session } = fixture(t);
+  session.handleHook('start', { prompt: 'Fix the parser' });
+  const draw = (text) => { session.screen.write(`\x1b[2J\x1b[H● ${text}\r\n`); session.analyzeScreen(); };
+  draw('Running 1 shell command · 2s…');
+  assert.equal(session.currentTask, 'Fix the parser');
+  draw('The parser drops trailing commas.');
+  assert.equal(session.currentTask, 'The parser drops trailing commas.');
+});
+
 test('an interrupted turn leaves no task behind, and a sub-agent notice is not one', (t) => {
   const { session, row } = fixture(t);
   session.handleHook('start', { prompt: 'Long job' });

@@ -473,7 +473,8 @@ class AgentSession extends EventEmitter {
     const candidate = latestAgentText(menu.choices.length ? stripMenu(lines) : lines, this.userPrompts);
     if (!candidate || candidate === this.baselineCandidate || candidate === this.lastUpdate) return;
     this.lastUpdate = candidate;
-    this.updateTask(candidate);
+    // "Running 1 shell command · 2s…" is Claude's own progress line; it says less than the task it would replace.
+    if (!/^[A-Z][a-z]+ing\b.*…$/m.test(candidate.split('\n', 1)[0])) this.updateTask(candidate);
     this.emitAgentUpdate(candidate);
   }
 
