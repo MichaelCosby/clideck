@@ -30,8 +30,9 @@ const { store } = await import("../public/js/store.js");
 const { initTerminal } = await import("../public/js/ui/terminal.js");
 const checks = [];
 const ok = (name, pass) => { checks.push([name, !!pass]); console.log((pass ? "  ok   " : "  FAIL ") + name); };
-const initialAt = new Date(2026, 7, 21, 18, 40).getTime();
-const finalAt = new Date(2026, 7, 21, 19, 5).getTime();
+// Recent, since a reply older than six hours shows its age instead of a clock time.
+const initialAt = Date.now() - 20 * 60000;
+const finalAt = Date.now() - 5 * 60000;
 const usage = (percent, estimated = true) => ({ usedTokens: 61200, windowTokens: 200000, percent, estimated, updatedAt: initialAt });
 const localTime = (at) => new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(at));
 const tokenFormat = new Intl.NumberFormat();
@@ -119,6 +120,7 @@ ok("agent.final advances the stored and rendered local wall-clock time", store.s
 // Prompt-cache warning: idle + a context to lose + older than the provider's cache window → red pill + card.
 const MIN = 60000;
 const reply = (sid, ago) => store.applyEvent({ type: "agent.final", sessionId: sid, text: "done", at: Date.now() - ago * MIN });
+reply("S", 90 * 24 * 60);
 ok("a months-old Codex reply with context is cold", last.classList.contains("cold") && last.getAttribute("tabindex") === "0" && !last.title && last.getAttribute("aria-describedby") === "th-last-tip");
 ok("the card names the provider window, the tokens at stake and /clear", /Codex/.test(tip.innerHTML) && /30 minutes/.test(tip.innerHTML) && /~61K/.test(tip.innerHTML) && /\/clear/.test(tip.innerHTML));
 reply("S", 29);
