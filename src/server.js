@@ -2387,9 +2387,13 @@ class HeadlessServer {
       return;
     }
 
+    // The second step of showing a file the engine may not read itself: the caller sends its bytes.
+    const upload = req.headers['content-type'] === 'application/octet-stream';
     let request;
     try {
-      request = await readJson(req, MAX_SHOW_REQUEST_BYTES);
+      request = upload
+        ? Object.fromEntries(new URL(req.url, 'http://localhost').searchParams)
+        : await readJson(req, MAX_SHOW_REQUEST_BYTES);
     } catch (error) {
       if (error.message === 'request too large') {
         sendJson(res, 413, {
@@ -2415,7 +2419,7 @@ class HeadlessServer {
       && typeof request.kind === 'string' && request.kind.trim()
       && typeof request.name === 'string' && request.name.trim()
       && request.name.length <= 255 && !request.name.includes('\0');
-    if (!validBase || hasPath === hasPayload || !validKind
+    if (!validBase || (upload && !hasPath) || hasPath === hasPayload || !validKind
       || (hasPath ? !validPath : !validPayload)) {
       sendJson(res, 400, {
         ok: false,
@@ -2439,8 +2443,15 @@ class HeadlessServer {
       return;
     }
 
+    let content;
     try {
-      const content = hasPayload
+      if (upload) {
+        content = await this.contentStore.addStream(caller.entry.id, request.path, request.kind, req);
+        if (this.sessions.get(caller.entry.id) !== caller.session || caller.session.closed) {
+          this.contentStore.remove(caller.entry.id, content.contentId);
+          throw new ContentError('unknown_session', 'Caller session is not active.', 404);
+        }
+      } else content = hasPayload
         ? this.contentStore.addPayload(
           caller.entry.id,
           request.payload,
@@ -2456,6 +2467,11 @@ class HeadlessServer {
       this.publishContent(caller.entry.id, content, true);
       sendJson(res, 200, { ok: true, ...content });
     } catch (error) {
+      if (!content && !upload && hasPath && request.canUpload === true
+        && ['outside_scope', 'invalid_cwd', 'not_found', 'EACCES', 'EPERM'].includes(error.code)) {
+        sendJson(res, 200, { ok: true, upload: true });
+        return;
+      }
       const known = error instanceof ContentError;
       sendJson(res, known ? error.status : 500, {
         ok: false,

@@ -604,13 +604,29 @@ test('CLI show broadcasts scoped content and serves ranged media', async () => {
 
     assert.equal((await fetch(`${httpUrl}/content/sibling.css`)).status, 404);
 
+    // Outside the session's folder: the command sends the file, and the preview is a copy of it.
+    for (const file of ['../outside.png', 'linked.png']) {
+      const outside = await runCli(['show', file], env, '', cwd);
+      assert.deepEqual(outside, { code: 0, stdout: '', stderr: '' });
+      const event = broadcasts.at(-1);
+      assert.equal(event.name, 'outside.png');
+      assert.equal(event.sourcePath, realpathSync(join(dataDir, 'outside.png')));
+      assert.equal(await (await fetch(`${httpUrl}${event.url}`)).text(), 'outside');
+    }
+    writeFileSync(join(dataDir, 'big.md'), 'x'.repeat(3 * 1024 * 1024));
+    const big = await runCli(['show', '../big.md'], env, '', cwd);
+    assert.equal(big.code, 0, big.stderr);
+    assert.equal((await (await fetch(`${httpUrl}${broadcasts.at(-1).url}`)).text()).length, 3 * 1024 * 1024);
+
     const eventCount = broadcasts.length;
-    const outside = await runCli(['show', '../outside.png'], env, '', cwd);
-    assert.equal(outside.code, 1);
-    assert.match(outside.stderr, /outside the session working directory/i);
-    const linked = await runCli(['show', 'linked.png'], env, '', cwd);
-    assert.equal(linked.code, 1);
-    assert.match(linked.stderr, /outside the session working directory/i);
+    // Without the contents, the engine still will not read outside the folder.
+    const pathOnly = await fetch(`${httpUrl}/show`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: caller.id, path: join(dataDir, 'outside.png') }),
+    });
+    assert.equal(pathOnly.status, 403);
+    assert.equal((await pathOnly.json()).error, 'outside_scope');
     const unsupported = await runCli(['show', 'unsupported.bin'], env, '', cwd);
     assert.equal(unsupported.code, 1);
     assert.match(unsupported.stderr, /unsupported content file type/i);

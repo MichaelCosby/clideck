@@ -51,6 +51,7 @@ function normalizeAssets(value) {
       };
     } else if (raw.payload === true) {
       assets[id] = { id, kind, name, payload: true, ...(mime && { mime }) };
+      if (typeof raw.sourcePath === 'string' && isAbsolute(raw.sourcePath)) assets[id].sourcePath = raw.sourcePath;
     }
     if (assets[id] && raw.agentInitiated === true) assets[id].agentInitiated = true;
   }

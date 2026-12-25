@@ -1,6 +1,7 @@
 const { randomUUID } = require('crypto');
 const {
   createReadStream,
+  createWriteStream,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -9,6 +10,7 @@ const {
   rmSync,
   writeFileSync,
 } = require('fs');
+const { pipeline } = require('stream/promises');
 const { lstat, realpath, stat } = require('fs/promises');
 const { homedir } = require('os');
 const {
@@ -64,6 +66,10 @@ const RESOLVE_TIMEOUT_MS = 1000;
 const SAFE_ID = /^[a-zA-Z0-9_-]+$/;
 const PLUGIN_KIND_RE = /^[a-z][a-z0-9-]{0,62}\/[a-z][a-z0-9-]{0,62}$/;
 const MIME_RE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$/;
+
+// A file from outside the session's folder is copied into the data folder, so it needs a ceiling.
+const MAX_SNAPSHOT_BYTES = 512 * 1024 * 1024;
+const SNAPSHOT_TOO_LARGE = 'Files outside the session\'s folder can be previewed up to 512MB.';
 
 class ContentError extends Error {
   constructor(code, message, status) {
@@ -197,6 +203,7 @@ function parseRange(value, size) {
 // A preview tab is replaced by a later one with the same identity: a file by its resolved path
 // (two README.md files in different folders are separate tabs), a payload by its name.
 function tabKey(content) {
+  if (content.source === 'snapshot') return `file:${content.sourcePath}`;
   return content.source === 'file' && content.path ? `file:${content.path}` : `name:${content.name}`;
 }
 
@@ -223,6 +230,34 @@ class ContentStore {
   async addOpenFile(sessionId, filePath) {
     const content = await resolveFilePath(filePath);
     return this.store(sessionId, { ...content, source: 'file', scope: 'user' });
+  }
+
+  // A file the engine may not open itself (outside the session's folder): the caller read it, and its bytes
+  // are kept as a copy. The original path is only a label.
+  async addStream(sessionId, sourcePath, kind, stream) {
+    validateFilePath(sourcePath);
+    const name = basename(sourcePath);
+    const type = fileType(name, kind);
+    const contentId = this.createId();
+    const path = this.payloadPath(sessionId, contentId);
+    mkdirSync(join(this.assetsDir, sessionId), { recursive: true, mode: 0o700 });
+    try {
+      let bytes = 0;
+      await pipeline(stream, async function* limit(chunks) {
+        for await (const chunk of chunks) {
+          bytes += chunk.length;
+          if (bytes > MAX_SNAPSHOT_BYTES) throw new ContentError('too_large', SNAPSHOT_TOO_LARGE, 413);
+          yield chunk;
+        }
+      }, createWriteStream(path, { flags: 'wx', mode: 0o600 }));
+      if (type.kind === 'csv' && (await stat(path)).size > MAX_OPEN_CONTENT_BYTES) {
+        throw new ContentError('too_large', 'CSV preview exceeds the 10MB limit.', 413);
+      }
+      return this.store(sessionId, { ...type, name, path, sourcePath, source: 'snapshot' }, true, contentId);
+    } catch (error) {
+      rmSync(path, { force: true });
+      throw error;
+    }
   }
 
   async resolvePaths(cwd, candidates) {
@@ -327,7 +362,7 @@ class ContentStore {
     });
   }
 
-  store(sessionId, content, persistent = true) {
+  store(sessionId, content, persistent = true, contentId = this.createId()) {
     const sessionKey = String(sessionId);
     let sessionEntries = this.sessions.get(sessionKey);
     if (!sessionEntries) {
@@ -350,7 +385,6 @@ class ContentStore {
         409,
       );
     }
-    const contentId = this.createId();
     const entry = {
       ...content,
       sessionId: sessionKey,
@@ -381,6 +415,7 @@ class ContentStore {
       url: `/content/${contentId}`,
       ...(content.agentInitiated === true && { reportErrors: true }),
       ...(content.source === 'file' && { sourcePath: content.path }),
+      ...(content.source === 'snapshot' && { sourcePath: content.sourcePath }),
       ...(replaces && { replaces }),
     };
   }
@@ -418,6 +453,7 @@ class ContentStore {
           path: content.path,
           ...(content.scope === 'user' && { scope: 'user' }),
         } : { payload: true }),
+        ...(content.source === 'snapshot' && { sourcePath: content.sourcePath }),
       };
     }
     return assets;
@@ -435,7 +471,7 @@ class ContentStore {
     const sessionNames = this.names.get(sessionKey);
     if (sessionNames?.get(tabKey(content)) === id) sessionNames.delete(tabKey(content));
     if (!sessionNames?.size) this.names.delete(sessionKey);
-    if (content.source === 'payload') {
+    if (content.source !== 'file') {
       const path = this.payloadPath(sessionKey, id);
       if (path) rmSync(path, { force: true });
     }
@@ -476,6 +512,10 @@ class ContentStore {
             source: 'file',
             ...(asset.scope === 'user' ? { scope: 'user' } : { cwd }),
           };
+        } else if (asset.payload && asset.sourcePath) {
+          const path = this.payloadPath(String(sessionId), contentId);
+          if (!path || !lstatSync(path).isFile()) continue;
+          content = { ...fileType(asset.name, asset.kind), name: asset.name, sourcePath: asset.sourcePath, path, source: 'snapshot' };
         } else {
           const type = PAYLOAD_TYPES.get(requestedKind(asset.kind))
             || (PLUGIN_KIND_RE.test(asset.kind) && MIME_RE.test(String(asset.mime || ''))
@@ -556,10 +596,12 @@ async function serveContent(req, res, content) {
   if (!data) {
     let info;
     try {
-      const resolved = content.scope === 'user'
-        ? await resolveFilePath(content.path, content.kind)
-        : await resolveContentPath(content.cwd, content.path, content.kind);
-      served = { ...content, path: resolved.path, mime: resolved.mime };
+      if (content.source === 'file') {
+        const resolved = content.scope === 'user'
+          ? await resolveFilePath(content.path, content.kind)
+          : await resolveContentPath(content.cwd, content.path, content.kind);
+        served = { ...content, path: resolved.path, mime: resolved.mime };
+      }
       info = await lstat(served.path);
     } catch {
       res.writeHead(404).end();
@@ -617,5 +659,8 @@ module.exports = {
   MAX_OPEN_CONTENT_BYTES,
   MAX_RESOLVE_PATHS,
   MAX_SESSION_ASSETS,
+  MAX_SNAPSHOT_BYTES,
+  SNAPSHOT_TOO_LARGE,
+  resolveFilePath,
   serveContent,
 };

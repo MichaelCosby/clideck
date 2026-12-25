@@ -3,7 +3,7 @@ const https = require('https');
 const { open, readFile } = require('fs/promises');
 const { existsSync } = require('fs');
 const { resolve } = require('path');
-const { MAX_CONTENT_BYTES } = require('./content-store');
+const { MAX_CONTENT_BYTES, MAX_SNAPSHOT_BYTES, SNAPSHOT_TOO_LARGE, resolveFilePath } = require('./content-store');
 const { readPluginManifest } = require('./plugin-manifest');
 const { MAX_WAIT_MS } = require('./wait-limits');
 
@@ -261,13 +261,22 @@ function requestJson(baseUrl, pathname, options = {}) {
         ? error
         : new Error(connectionMessage),
     ));
-    timer = setTimeout(() => {
+    const onTimeout = () => {
       const error = new Error('CliDeck request timed out. Hint: check the engine connection before retrying; an earlier request may still be running.');
       error.code = 'CLIDECK_TIMEOUT';
       request.destroy(error);
-    }, timeoutMs);
-    timer.unref?.();
-    request.end(requestBody);
+    };
+    if (requestBody?.pipe) {
+      // A large file may take a while: only a stalled connection times out.
+      request.setTimeout(timeoutMs, onTimeout);
+      requestBody.on('error', (error) => request.destroy(error));
+      request.on('close', () => requestBody.destroy());
+      requestBody.pipe(request);
+    } else {
+      timer = setTimeout(onTimeout, timeoutMs);
+      timer.unref?.();
+      request.end(requestBody);
+    }
   });
 }
 
@@ -589,6 +598,8 @@ async function runShow(args, env, io) {
     'cat output | clideck show --stdin --kind <kind> --name <name>',
     'clideck show --template > report.html',
     '',
+    'A file outside the session\'s folder is previewed as a copy; run show again after changing it.',
+    '',
     'The HTML starter follows the viewing browser\'s CliDeck theme, including live changes.',
     'Edit its body and keep data-clideck-theme="auto" on <html> and the embedded CSS.',
     'Custom styles can use --cd-bg, --cd-text, --cd-surface, --cd-muted, --cd-border and --cd-accent.',
@@ -619,7 +630,13 @@ ${css.trim()}
 </html>
 `);
   }
-  let content;
+  const sessionId = requireCaller(env);
+  const post = (content) => requestJson(options.url, '/show', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionId, ...content }),
+  });
+  let content, shown;
   if (options.stdin) {
     if (options.positional.length || !options.kind || !options.name) {
       throw new Error('--stdin requires --kind and --name, with no file path.');
@@ -629,21 +646,27 @@ ${css.trim()}
       kind: options.kind,
       name: options.name,
     };
+    shown = await post(content);
   } else {
     if (options.positional.length !== 1 || options.name) throw new Error(usage());
-    content = {
-      path: resolve(process.cwd(), options.positional[0]),
-      ...(options.kind && { kind: options.kind }),
-    };
+    const { path } = await resolveFilePath(resolve(options.positional[0]), options.kind);
+    content = { path, ...(options.kind && { kind: options.kind }) };
+    // The engine reads files in the session's folder itself. For any other file it asks for the contents.
+    const file = await open(path, 'r');
+    try {
+      shown = await post({ ...content, canUpload: true });
+      if (shown.upload) {
+        if ((await file.stat()).size > MAX_SNAPSHOT_BYTES) throw new Error(SNAPSHOT_TOO_LARGE);
+        shown = await requestJson(options.url, `/show?${new URLSearchParams({ sessionId, ...content })}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: file.createReadStream({ autoClose: false }),
+        });
+      }
+    } finally {
+      await file.close();
+    }
   }
-  const shown = await requestJson(options.url, '/show', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      sessionId: requireCaller(env),
-      ...content,
-    }),
-  });
   if (shown.kind === 'html') {
     // Discovery only: a bounded header read must never turn a successful preview into a failure.
     let header = content.payload;

@@ -157,3 +157,39 @@ test('files with the same name in different folders open as separate preview tab
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('copies of files from outside the folder keep their own tabs, survive a restart, and are deleted when closed', async (t) => {
+  const { Readable } = require('stream');
+  const { existsSync, readFileSync, readdirSync } = require('fs');
+  const { SessionPersistence } = require('../src/persistence');
+  const dataDir = mkdtempSync(join(tmpdir(), 'clideck-snapshot-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const registry = new SessionPersistence({ dataDir });
+  registry.register({ id: SESSION_ID, provider: { id: 'shell' }, cwd: '/anywhere', cols: 80, rows: 24 });
+  const add = (store, path, text) => store.addStream(SESSION_ID, path, undefined, Readable.from([Buffer.from(text)]));
+  const content = new ContentStore({ dataDir });
+  const first = await add(content, '/elsewhere/a/README.md', '# a');
+  const second = await add(content, '/elsewhere/b/README.md', '# b');
+  assert.equal(second.replaces, undefined);
+  const again = await add(content, '/elsewhere/a/README.md', '# a2');
+  assert.equal(again.replaces, first.contentId);
+
+  registry.setAssets(SESSION_ID, content.metadata(SESSION_ID));
+  registry.close();
+  const reopened = new SessionPersistence({ dataDir });
+  const saved = reopened.get(SESSION_ID).assets;
+  reopened.close();
+  const restored = new ContentStore({ dataDir });
+  restored.restoreSession(SESSION_ID, '/anywhere', saved);
+  const { events } = await restored.replay(SESSION_ID);
+  assert.deepEqual(events.map((event) => event.sourcePath).sort(), ['/elsewhere/a/README.md', '/elsewhere/b/README.md']);
+  const { path } = await restored.getServable(again.contentId);
+  assert.equal(readFileSync(path, 'utf8'), '# a2');
+  restored.remove(SESSION_ID, again.contentId);
+  assert.equal(existsSync(path), false);
+  assert.equal((await add(restored, '/elsewhere/b/README.md', '# b2')).replaces, second.contentId);
+
+  const broken = Readable.from((async function* fail() { yield Buffer.from('half'); throw new Error('connection lost'); })());
+  await assert.rejects(restored.addStream(SESSION_ID, '/elsewhere/c.md', undefined, broken), /connection lost/);
+  assert.equal(readdirSync(join(dataDir, 'assets', SESSION_ID)).length, 1, 'nothing left of a failed copy');
+});

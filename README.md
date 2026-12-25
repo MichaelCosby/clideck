@@ -147,6 +147,9 @@ clideck show demo.html
 clideck show walkthrough.mp4
 ```
 
+Files can come from any folder the agent can read. One outside the session's folder
+is previewed as a copy, up to 512 MB, so the agent shows it again after changing it.
+
 They can update the same preview as they revise their work. You can also drop
 files onto the tab strip yourself.
 
