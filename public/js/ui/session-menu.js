@@ -76,6 +76,11 @@ function projectItems(id, s) {
   ];
 }
 
+// Shared by the row menu and the session header's ⋯ menu, so the open session can be pinned without finding its row.
+export function pinItem(id) {
+  const pinned = store.pinnedSessions.includes(id);
+  return { label: pinned ? "Unpin" : "Pin to top", onSelect: (c) => { c.close(); togglePin(id); } };
+}
 function togglePin(id) {
   const pins = store.pinnedSessions.filter((pinned) => pinned !== id && store.sessions.has(pinned));
   if (!store.pinnedSessions.includes(id)) pins.push(id);
@@ -108,7 +113,7 @@ function baseItems(id, opts) {
         c.replace(items, true);                                           // keepFocus: no jump during the flash
         setTimeout(() => c.close(), 850);
       } },
-    { label: store.pinnedSessions.includes(id) ? "Unpin" : "Pin to top", onSelect: (c) => { c.close(); togglePin(id); } },
+    pinItem(id),
     { label: opts.muted ? "Unmute" : "Mute", onSelect: (c) => { c.close(); setMute(id, !opts.muted); } },
     { label: "Theme…", onSelect: (c) => { c.close(); openThemePicker(id); } },
     { label: "Restart session", disabled: !live, onSelect: (c) => { c.close(); restartWithTheme(id); } },

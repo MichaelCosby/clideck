@@ -3,11 +3,12 @@
 import { installFakeDom, installFakeWs } from "./fakedom.mjs";
 const { body } = installFakeDom();
 const ws = installFakeWs();
-const actionButton = document.createElement("button"); actionButton.id = "plugin-actions"; actionButton.hidden = true; body.append(actionButton);
+const actionButton = document.createElement("button"); actionButton.id = "plugin-actions"; body.append(actionButton);
 
 const { store } = await import("../public/js/store.js");
 const { connectWs } = await import("../public/js/ws.js");
 const { initPluginHost, pluginActionContext } = await import("../public/js/ui/plugin-host.js");
+const { closeMenu } = await import("../public/js/ui/menu.js");
 const { resolveActions, resolveImmediateActions, hasActions, runAction } = await import("../public/js/ui/action-registry.js");
 const { sessionBadges, setSessionBadge } = await import("../public/js/session-badges.js");
 
@@ -31,8 +32,9 @@ const menu = await resolveActions("session.menu", context("S", "session"));
 ok("the session menu offers the engine's action for that session", menu.length === 1 && menu[0].label === "Disable thing" && menu[0].icon === "✕");
 ok("other sessions don't get it", !(await resolveActions("session.menu", context("T", "session"))).length);
 ok("it is offered synchronously too (no `when` to wait on)", resolveImmediateActions("terminal.header", context("S", "terminal")).length === 1);
-await tick();
-ok("the terminal header button shows for the active session", actionButton.hidden === false && actionButton._actions?.some((action) => action.id === "disable"));
+actionButton._fire("click"); await tick();
+ok("the terminal header menu offers it after Pin", [...document.querySelectorAll(".menu .menu-lb")].map((el) => el.textContent).join() === "Pin to top,Disable thing");
+closeMenu(); await tick();
 
 ws.clear();
 const running = runAction(menu[0], menu[0].context);

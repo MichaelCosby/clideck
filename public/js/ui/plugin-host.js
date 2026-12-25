@@ -6,10 +6,11 @@ import { store } from "../store.js";
 import { sendPluginMessage, runPluginAction } from "../ws.js";
 import { terminalSelection, terminalFocusTarget, commitTerminalDraft, getTerminalSelectionSnapshot } from "./terminal.js";
 import { registerHotkey, unregisterHotkey, unregisterAllForPlugin } from "./hotkeys.js";
-import { registerAction, unregisterActionsForPlugin, resolveActions, runAction, onActionsChange, setActionErrorHandler, setServerActions, clearServerActions, setServerActionRunner } from "./action-registry.js";
+import { registerAction, unregisterActionsForPlugin, resolveActions, runAction, setActionErrorHandler, setServerActions, clearServerActions, setServerActionRunner } from "./action-registry.js";
 import { registerPluginViewer, registerWorkspace, unregisterViewersForPlugin, workspaceFor } from "./viewer-registry.js";
 import { openWorkspaceTab, closePluginTabs, getActiveViewerText, getActiveViewerTextSnapshot } from "./content-dock.js";
 import { openMenu, closeMenu } from "./menu.js";
+import { pinItem } from "./session-menu.js";
 import { toast } from "./toast.js";
 import { playPluginAudio, playPluginAudioAndWait, stopPluginAudio, togglePluginAudio } from "./plugin-audio.js";
 import { startPluginMicrophone, stopPluginMicrophone } from "./plugin-microphone.js";
@@ -46,9 +47,9 @@ const runtimes = new Map();           // pluginId -> Runtime
 const errors = new Map();             // local client failures; engine worker status remains authoritative separately
 const listeners = new Set();
 const serverRuns = new Map();         // requestId -> resolve, for actions run by a plugin's server part
-let headerBtn = null, headerPaintSeq = 0, runtimeSequence = 0;
+let headerBtn = null, runtimeSequence = 0;
 
-function notify() { for (const fn of listeners) fn(); paintHeader(); }
+function notify() { for (const fn of listeners) fn(); }
 function clientSettings(plugin) {
   const secret = new Set((plugin.settings || []).filter((setting) => setting.type === "secret").map((setting) => setting.key));
   for (const key of Object.keys(plugin.configured || {})) secret.add(key);
@@ -229,28 +230,20 @@ function reconcile(plugins) {
   notify();
 }
 
-// The session header lists only what acts on THIS session ("terminal.header"). App-wide plugin actions
-// ("toolbar") live in the sidebar footer's Plugins menu, which works with no session open.
-let headerRepaintTimer = null;
-async function paintHeader() {
-  if (!headerBtn) return;
-  const seq = ++headerPaintSeq;
-  const actions = await resolveActions("terminal.header", pluginActionContext("terminal", ""));
-  if (seq !== headerPaintSeq) return;
-  headerBtn.hidden = !actions.length;
-  headerBtn._actions = actions;
-}
-
-
-// Re-resolved on open: a plugin's `when` may depend on state that changed since the last paint (a Telegram
-// session switched on in another window), and a menu must never offer what no longer applies.
+// The session header's ⋯ menu: Pin, then plugin actions on THIS session ("terminal.header"). App-wide plugin
+// actions ("toolbar") live in the sidebar footer's Plugins menu, which works with no session open.
+// Actions are resolved on open: a plugin's `when` may depend on state that changed in another window, and a
+// menu must never offer what no longer applies.
 async function openHeaderMenu(event) {
-  await paintHeader();
-  const actions = headerBtn && headerBtn._actions || []; if (!actions.length) return;
+  const id = store.activeId; if (!id) return;
   headerBtn.setAttribute("aria-expanded", "true");
-  openMenu(headerBtn, actions.map((action) => ({ label: action.label, icon: actionIcon(action.icon), onSelect: (ctl) => { ctl.close(); runAction(action, action.context); } })), {
+  const actions = await resolveActions("terminal.header", pluginActionContext("terminal", ""));
+  if (headerBtn.getAttribute("aria-expanded") !== "true") return;   // clicked again while resolving
+  if (store.activeId !== id) { headerBtn.setAttribute("aria-expanded", "false"); return; }
+  const plugin = actions.map((action) => ({ label: action.label, icon: actionIcon(action.icon), onSelect: (ctl) => { ctl.close(); runAction(action, action.context); } }));
+  openMenu(headerBtn, [{ ...pinItem(id), icon: actionIcon("pin") }, ...(plugin.length ? [{ separator: true }, ...plugin] : [])], {
     align: "end", returnFocus: headerBtn, pointerReturnFocus: terminalFocusTarget(), sourceEvent: event,
-    onClose: () => headerBtn && headerBtn.setAttribute("aria-expanded", "false"),
+    onClose: () => headerBtn.setAttribute("aria-expanded", "false"),
   });
 }
 
@@ -265,17 +258,12 @@ export function initPluginHost() {
     for (const runtime of runtimes.values()) if (runtime.watchingFocus && !runtime.stopped) runtime.worker.postMessage({ type: "active-session", focus });
   });
   headerBtn = document.getElementById("plugin-actions");
-  if (headerBtn) headerBtn.addEventListener("click", (event) => { if (headerBtn.getAttribute("aria-expanded") === "true") closeMenu(); else openHeaderMenu(event); });
+  if (headerBtn) headerBtn.addEventListener("click", (event) => { if (headerBtn.getAttribute("aria-expanded") === "true") { headerBtn.setAttribute("aria-expanded", "false"); closeMenu(); } else openHeaderMenu(event); });
   setActionErrorHandler((id, error) => clientError(id, error && error.message || error));
-  onActionsChange(paintHeader);
   store.on("plugins", reconcile);
   store.on("plugin:message", (message) => {
     runtimes.get(message.pluginId)?.deliver(message.event, message.data, message.requestId);
-    // A plugin's `when` usually follows its own state, which arrives as messages (Telegram paired, a session
-    // switched on). Repaint the header once the burst settles so the button appears/disappears with it.
-    clearTimeout(headerRepaintTimer); headerRepaintTimer = setTimeout(paintHeader, 120);
   });
-  store.on("active", paintHeader); store.on("session:update", (id) => { if (id === store.activeId) paintHeader(); });
   // Actions and badges from plugin server parts arrive resolved per session; a run answers on this socket only.
   // A reconnect keeps them on screen. The burst re-sends only non-empty ones, so whatever it did not re-send by
   // transcript.cache (the end of the burst) is empty now and is cleared then, not wiped up front.

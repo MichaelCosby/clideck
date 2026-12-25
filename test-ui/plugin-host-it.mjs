@@ -1,7 +1,7 @@
 import { installFakeDom } from "./fakedom.mjs";
 const { body } = installFakeDom();
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: { platform: "MacIntel", userAgent: "", clipboard: {} } });
-const actionButton = document.createElement("button"); actionButton.id = "plugin-actions"; actionButton.hidden = true; body.append(actionButton);
+const actionButton = document.createElement("button"); actionButton.id = "plugin-actions"; body.append(actionButton);
 const paneTabs = document.createElement("div"); paneTabs.id = "pane-tabs"; body.append(paneTabs);
 const paneBody = document.createElement("div"); paneBody.id = "pane-body"; body.append(paneBody);
 const termPanel = document.createElement("div"); termPanel.id = "term-panel"; paneBody.append(termPanel);
@@ -100,13 +100,12 @@ workers[0].emit({ type: "register-action", definition: { id: "slow", label: "Slo
 workers[0].emit({ type: "register-action", definition: { id: "long-action", label: "Long action", placements: ["terminal.header"], icon: "waveform" } });
 workers[0].emit({ type: "register-action", definition: { id: "stop-action", label: "Stopped action", placements: ["terminal.header"], icon: "no-such-icon" } });
 await tick();
-ok("worker registration reaches the host-owned header", actionButton.hidden === false);
 
 // ── the plugin centre menu carries the plugin's own icon, resolved by the HOST ────────────────────
 actionButton._fire("click"); await tick();
 const pluginRows = [...document.querySelectorAll(".menu .menu-item")];
 const rowFor = (label) => pluginRows.find((row) => row.querySelector(".menu-lb")?.textContent === label);
-ok("the plugin menu opened with a row per header action", pluginRows.length === 4 && !!rowFor("Inspect") && !!rowFor("Long action") && !!rowFor("Glyph"));
+ok("the header menu offers Pin, then a row per plugin action", pluginRows.length === 5 && pluginRows[0].querySelector(".menu-lb")?.textContent === "Pin to top" && !!rowFor("Inspect") && !!rowFor("Long action") && !!rowFor("Glyph"));
 ok("an iconed menu declares itself, so every row shares one label column",
   document.querySelector(".menu").classList.contains("menu-iconed") && pluginRows.every((row) => !!row.querySelector(".menu-ic")));
 ok("an unnamed single-glyph icon renders as that glyph", rowFor("Glyph").querySelector(".menu-ic").textContent === "★");

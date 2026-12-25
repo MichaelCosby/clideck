@@ -49,3 +49,20 @@ test('right-clicking the terminal gives a text menu that can be clicked', async 
   assert.ok(items.some((text) => /Paste/.test(text)), `Paste is offered (${items.join(', ')})`);
   app.assertNoErrors();
 });
+
+test('the open session can be pinned and unpinned from the menu in its header', async (t) => {
+  const app = await openApp(t);
+  await startShell(app, 'headerpin');
+  const { page, server } = app;
+  const row = page.locator('.row:has-text("headerpin")');
+  const id = await row.getAttribute('data-id');
+  for (const [label, pins] of [['Pin to top', [id]], ['Unpin', []]]) {
+    await page.click('#plugin-actions');
+    await page.locator('.menu').waitFor();
+    await assertMenuClickable(page);
+    await page.locator('.menu [role=menuitem]', { hasText: label }).click();
+    await waitFor(() => (server.configStore.get().pinnedSessions || []).join() === pins.join(), `${label} to be saved`);
+    await waitFor(async () => (await row.getAttribute('class')).split(' ').includes('pinned') === pins.length > 0, `the row to follow ${label}`);
+  }
+  app.assertNoErrors();
+});
