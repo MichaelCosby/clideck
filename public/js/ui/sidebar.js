@@ -3,6 +3,7 @@
 // status dot). Coral needs-you wins the eye; unread spends no hue (bold + neutral badge).
 // Dormant (persisted) sessions group the same way and can be resumed or closed.
 import { store } from "../store.js";
+import { restartWithTheme } from "../terminal-themes.js";
 import { createSession, resumeSession, renameSession, closeSession, openProject, updateConfig, deleteProject, checkAvailability } from "../ws.js";
 import { sessionFace, PROVIDER_LIST, DEFAULT_PROVIDER } from "../providers-ui.js";
 import { esc, firstLine, relTime, relTimeShort, shortId, h, basename, projectLabels, inlineRename, copyText, askAddress, PROJECT_COLORS, SESSION_NAME_MAX, limitSessionName } from "../util.js";
@@ -437,11 +438,17 @@ function dormantIdsIn(key) {
   const g = groups.get(key); if (!g) return [];
   return [...g.ids].filter((id) => { const s = store.sessions.get(id); return s && s.live === false; });
 }
-// The dormant-ops trio, shared by cwd and project menus.
+// Live agents. A shell has no conversation to come back to, so it is never restarted in bulk.
+function activeIdsIn(key) {
+  const g = groups.get(key); if (!g) return [];
+  return [...g.ids].filter((id) => { const s = store.sessions.get(id); return s && s.live !== false && s.provider !== "shell"; });
+}
+// The whole-group ops, shared by cwd and project menus.
 function dormantItems(key) {
   const n = dormantIdsIn(key).length;
   return [
     { label: "Start all dormant", disabled: !n, onSelect: (c) => { c.close(); startAllDormant(key); } },
+    { label: "Restart all active", disabled: !activeIdsIn(key).length, onSelect: (c) => c.replace(restartConfirmItems(key)) },
     { label: "Clear dormant", danger: true, disabled: !n, onSelect: (c) => c.replace(clearConfirmItems(key)) },
   ];
 }
@@ -493,6 +500,15 @@ function projectDeleteConfirm(key) {
     { label: warn, caption: true },
     { label: "Cancel", onSelect: (c) => c.replace(projectMenuItems(key)) },
     { label: "Delete project", danger: true, onSelect: (c) => { c.close(); if (p) deleteProject(p.id); } },
+  ];
+}
+function restartConfirmItems(key) {
+  const n = activeIdsIn(key).length;
+  const g = groups.get(key), back = g && g.kind === "project" ? projectMenuItems : cwdMenuItems;
+  return [
+    { label: `Restart ${n} active agent${n === 1 ? "" : "s"}? Busy ones are skipped.`, caption: true },
+    { label: "Cancel", onSelect: (c) => c.replace(back(key)) },
+    { label: "Restart", danger: true, onSelect: (c) => { c.close(); restartAllActive(key); } },
   ];
 }
 function clearConfirmItems(key) {
@@ -559,6 +575,28 @@ function startAllDormant(key) {
     const s = store.sessions.get(id);
     if (s && s.live === false) resumeSession(id);     // skip anything that woke up in the meantime
     done++; progress();
+  }, i * 1000));
+}
+// Restart every idle agent in the group, 1s apart. The engine decides per session, at that moment: one that is
+// working, waiting on a question, holding unsent text or unable to resume its conversation is left as it is.
+function restartAllActive(key) {
+  const ids = activeIdsIn(key);
+  if (!ids.length) return;
+  const label = groupLabel(key), total = ids.length, tid = "restart-all:" + key, waiting = new Set(ids);
+  let restarted = 0, skipped = 0;
+  const progress = () => {
+    const done = restarted + skipped >= total;
+    toast.info({ id: tid, title: (done ? "Restarted " : "Restarting ") + label, body: restarted + " / " + total + " restarted" + (skipped ? " · " + skipped + " skipped" : ""), duration: done ? 4000 : 0 });
+    if (done) { off(); clearTimeout(giveUp); }
+  };
+  const settle = (id, ok) => { if (!waiting.delete(id)) return; if (ok) restarted++; else skipped++; progress(); };
+  const off = store.on("session:restartResult", (ev) => settle(ev.sessionId, ev.restarted === true));
+  const giveUp = setTimeout(() => { for (const id of [...waiting]) settle(id, false); }, (total + 10) * 1000);   // no answer (offline)
+  progress();
+  ids.forEach((id, i) => setTimeout(() => {
+    const s = store.sessions.get(id);
+    if (!s || s.live === false) settle(id, false);
+    else restartWithTheme(id, { onlyIdle: true });
   }, i * 1000));
 }
 function clearDormant(key) {

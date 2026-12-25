@@ -110,9 +110,9 @@ export function setDefaultTheme(mode, themeId) {
 const spawnMode = new Map();
 export function spawnModeOf(id) { return spawnMode.get(id) || resolvedTheme(); }
 export function isPolarityFlip(sessionId, themeId) { return themeMode(themeId) !== spawnModeOf(sessionId); }
-export function restartWithTheme(id) {
+export function restartWithTheme(id, options) {
   const mode = themeMode(appliedThemeId(id));   // restart carries the session's theme polarity (v1 :1035)
-  restartSession(id, mode);
+  restartSession(id, mode, options);
   spawnMode.set(id, mode);                       // COLORFGBG now matches → the polarity hint clears
 }
 

@@ -267,6 +267,7 @@ function applyEvent(ev) {
       s.historyState = ev.partial ? "partial" : "full"; s.historyRequest = "";
       emit("session:history", s.id); return;
     }
+    case "session.restart.result": emit("session:restartResult", ev); return;   // requester-only {sessionId,restarted}, for Restart all active
     case "session.procInfo.result": emit("session:procInfo", ev); return;  // requester-only {sessionId,pid,rssKb,vszKb|error}
     case "transcript.cache": {                                             // on connect: {cache:{sessionId:text}} (50KB-capped, live + dormant)
       transcripts.clear();

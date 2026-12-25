@@ -122,11 +122,12 @@ export function resumeSession(id) {
   send({ type: "session.resume", sessionId: id, theme: resolvedTheme() });
 }
 
-export function restartSession(id, theme) {
+// `onlyIdle` (Restart all active) leaves a busy session alone; the engine answers with session.restart.result.
+export function restartSession(id, theme, { onlyIdle = false } = {}) {
   // Re-spawn this session's PTY (engine `session.restart` lands in parallel). Carry a light/dark theme
   // (→ COLORFGBG, so the fresh process renders themed) + the current pane size. `theme` defaults to the app
   // mode; the theme picker passes the session's chosen theme polarity so a restart applies its color mode.
-  send({ type: "session.restart", sessionId: id, theme: theme === "light" || theme === "dark" ? theme : resolvedTheme(), cols: store.termCols, rows: store.termRows });
+  send({ type: "session.restart", sessionId: id, theme: theme === "light" || theme === "dark" ? theme : resolvedTheme(), cols: store.termCols, rows: store.termRows, ...(onlyIdle && { onlyIdle }) });
 }
 
 export function renameSession(id, name) {

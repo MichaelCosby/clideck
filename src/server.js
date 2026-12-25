@@ -717,6 +717,17 @@ class HeadlessServer {
     throw new Error(`Unknown core plugin operation: ${method}`);
   }
 
+  // For restarting several sessions at once: only one that is doing nothing, holds no unsent text, and comes back
+  // to the same conversation.
+  canRestartIdle(session) {
+    if (!session || session.closed || session.restarting) return false;
+    if (isSessionWorking(session, this.askCoordinator) || session.isUserTyping() || session.isSubmitting()) return false;
+    const { provider } = session;
+    if (provider.id === 'shell' || (provider.id === 'custom-command' && !provider.canResume)) return false;
+    const entry = this.persistence.get(session.id) || {};
+    return this.resumeLaunch(provider, entry).resumed || this.startsFresh(provider, entry) || !session.inputSeen;
+  }
+
   async restartSession(message) {
     const id = String(message.sessionId || '');
     const session = this.sessions.get(id);
@@ -1518,6 +1529,11 @@ class HeadlessServer {
       return;
     }
     if (message.type === 'session.restart') {
+      if (message.onlyIdle === true) {
+        const restarted = this.canRestartIdle(this.sessions.get(String(message.sessionId || '')));
+        this.sendControlResult(socket, { type: 'session.restart.result', sessionId: message.sessionId, restarted });
+        if (!restarted) return;
+      }
       this.restartSession(message).catch((error) => {
         this.broadcastSessionError(message.sessionId, {
           code: 'restart_failed',
