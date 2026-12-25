@@ -5,7 +5,7 @@
 import { actionIcon } from "./action-icon.js";
 import { openMenu } from "./menu.js";
 import { store } from "../store.js";
-import { closeSession, setMute, send, setSessionProject, requestProcessInfo, updateConfig } from "../ws.js";
+import { closeSession, stopSession, setMute, send, setSessionProject, requestProcessInfo, updateConfig } from "../ws.js";
 import { copyText, askAddress } from "../util.js";
 import { openThemePicker } from "./theme-picker.js";
 import { restartWithTheme } from "../terminal-themes.js";
@@ -88,6 +88,20 @@ function togglePin(id) {
   updateConfig({ pinnedSessions: pins });
 }
 
+// Frees the process and its memory; the session stays, to resume later. Mid-turn it asks first, since that work
+// is cut off. `items()` rebuilds the menu Cancel returns to.
+export function stopItem(id, items) {
+  const s = store.sessions.get(id);
+  return { label: "Stop session", disabled: !s || s.live === false, onSelect: (c) => {
+    if (store.sessions.get(id)?.status !== "working") { c.close(); stopSession(id); return; }
+    c.replace([
+      { label: "Stop while it's working?", caption: true },
+      { label: "Cancel", onSelect: (ctl) => ctl.replace(items()) },
+      { label: "Stop", danger: true, onSelect: (ctl) => { ctl.close(); stopSession(id); } },
+    ]);
+  } };
+}
+
 async function pasteInto(id) {
   try { const t = await navigator.clipboard.readText(); if (t) send(userInputFrame(id, pastePayload(t))); } catch {}
 }
@@ -117,6 +131,7 @@ function baseItems(id, opts) {
     { label: opts.muted ? "Unmute" : "Mute", onSelect: (c) => { c.close(); setMute(id, !opts.muted); } },
     { label: "Theme…", onSelect: (c) => { c.close(); openThemePicker(id); } },
     { label: "Restart session", disabled: !live, onSelect: (c) => { c.close(); restartWithTheme(id); } },
+    stopItem(id, () => baseItems(id, opts)),
     { label: "Process info", disabled: !live, onSelect: (c) => { c.close(); requestProcessInfo(id); } },
     { separator: true },
     // Confirm-before-close is a General setting: when OFF, Delete closes immediately (skips the inline confirm).

@@ -980,8 +980,14 @@ class AgentSession extends EventEmitter {
   }
 
   stopForRestart() {
+    if (!this.closed) this.restarting = true;
+    return this.stop();
+  }
+
+  // End the process but keep the session, to resume later. Killed rather than asked to exit: typing an exit
+  // command would submit whatever the user left unsent in the prompt.
+  stop() {
     if (this.closed) return this.closedPromise;
-    this.restarting = true;
     this.closeRequested = true;
     this.pendingSubmission?.resolve({ ok: false, error: 'target_closed' });
     this.pendingSubmission = null;

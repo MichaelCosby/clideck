@@ -10,7 +10,7 @@ import { registerAction, unregisterActionsForPlugin, resolveActions, runAction, 
 import { registerPluginViewer, registerWorkspace, unregisterViewersForPlugin, workspaceFor } from "./viewer-registry.js";
 import { openWorkspaceTab, closePluginTabs, getActiveViewerText, getActiveViewerTextSnapshot } from "./content-dock.js";
 import { openMenu, closeMenu } from "./menu.js";
-import { pinItem } from "./session-menu.js";
+import { pinItem, stopItem } from "./session-menu.js";
 import { toast } from "./toast.js";
 import { playPluginAudio, playPluginAudioAndWait, stopPluginAudio, togglePluginAudio } from "./plugin-audio.js";
 import { startPluginMicrophone, stopPluginMicrophone } from "./plugin-microphone.js";
@@ -230,7 +230,7 @@ function reconcile(plugins) {
   notify();
 }
 
-// The session header's ⋯ menu: Pin, then plugin actions on THIS session ("terminal.header"). App-wide plugin
+// The session header's ⋯ menu: Pin and Stop, then plugin actions on THIS session ("terminal.header"). App-wide plugin
 // actions ("toolbar") live in the sidebar footer's Plugins menu, which works with no session open.
 // Actions are resolved on open: a plugin's `when` may depend on state that changed in another window, and a
 // menu must never offer what no longer applies.
@@ -241,7 +241,9 @@ async function openHeaderMenu(event) {
   if (headerBtn.getAttribute("aria-expanded") !== "true") return;   // clicked again while resolving
   if (store.activeId !== id) { headerBtn.setAttribute("aria-expanded", "false"); return; }
   const plugin = actions.map((action) => ({ label: action.label, icon: actionIcon(action.icon), onSelect: (ctl) => { ctl.close(); runAction(action, action.context); } }));
-  openMenu(headerBtn, [{ ...pinItem(id), icon: actionIcon("pin") }, ...(plugin.length ? [{ separator: true }, ...plugin] : [])], {
+  const items = () => [{ ...pinItem(id), icon: actionIcon("pin") }, { ...stopItem(id, items), icon: actionIcon("power") },
+    ...(plugin.length ? [{ separator: true }, ...plugin] : [])];
+  openMenu(headerBtn, items(), {
     align: "end", returnFocus: headerBtn, pointerReturnFocus: terminalFocusTarget(), sourceEvent: event,
     onClose: () => headerBtn.setAttribute("aria-expanded", "false"),
   });

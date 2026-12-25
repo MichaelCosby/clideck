@@ -35,7 +35,7 @@ let retry = null;
 // offline lands as one write. Capped; past the cap the newest action is dropped with a one-time toast.
 const QUEUEABLE = new Set([
   "session.create", "session.close", "session.resume", "session.rename", "session.setProject",
-  "session.restart", "session.mute", "session.readAloud", "project.open", "project.delete", "config.update",
+  "session.restart", "session.stop", "session.mute", "session.readAloud", "project.open", "project.delete", "config.update",
   "dirs.list", "dirs.mkdir",
   // Closing a document is a user action like any other, and "closed stays closed" does not acquire an
   // exception because the socket happened to be down. Dropped here, the close is lost and the engine replays
@@ -108,6 +108,11 @@ export function createSession(provider, cwd, name, projectId, commandId) {
 export function closeSession(id) {
   // Works on live sessions and dormant (persisted) ones; the engine replies session.closed.
   send({ type: "session.close", sessionId: id });
+}
+
+// Ends the process and keeps the session: its row goes dormant and can be resumed.
+export function stopSession(id) {
+  send({ type: "session.stop", sessionId: id });
 }
 
 export function resumeSession(id) {

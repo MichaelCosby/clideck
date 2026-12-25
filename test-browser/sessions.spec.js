@@ -66,3 +66,33 @@ test('the open session can be pinned and unpinned from the menu in its header', 
   }
   app.assertNoErrors();
 });
+
+test('Stop session ends the process and keeps the row, ready to resume', async (t) => {
+  const app = await openApp(t);
+  await startShell(app, 'stopme');
+  const { page, server } = app;
+  const id = await page.locator('.row:has-text("stopme")').getAttribute('data-id');
+  const stop = page.locator('.menu [role=menuitem]', { hasText: 'Stop session' });
+  await waitFor(() => server.sessions.get(id)?.status === 'idle', 'the shell to settle');
+  await waitFor(async () => (await page.locator('#th-chip').innerText()).includes('idle'), 'the page to show it');
+  // Mid-turn it asks first, and Cancel leaves the session running.
+  const working = (on) => page.evaluate(([sid, state]) => import('/js/store.js').then(({ store }) => { store.sessions.get(sid).status = state; }), [id, on ? 'working' : 'idle']);
+  await working(true);
+  await page.click('#plugin-actions');
+  await stop.click();
+  await page.locator('.menu', { hasText: "Stop while it's working?" }).waitFor();
+  await page.locator('.menu [role=menuitem]', { hasText: 'Cancel' }).click();
+  await stop.waitFor();
+  assert.equal(server.sessions.has(id), true);
+  await page.keyboard.press('Escape');
+  await working(false);
+  await page.click('#plugin-actions');
+  await stop.click();
+  await waitFor(() => !server.sessions.has(id), 'the process to end');
+  await waitFor(async () => /asleep/.test(await page.locator('#th-chip').innerText()), 'the header to show it stopped');
+  assert.equal(await page.locator('.row:has-text("stopme")').count(), 1);
+  await page.click('#plugin-actions');
+  await stop.waitFor();
+  assert.equal(await stop.isDisabled(), true, 'a stopped session cannot be stopped again');
+  app.assertNoErrors();
+});

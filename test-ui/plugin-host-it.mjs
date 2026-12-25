@@ -105,7 +105,7 @@ await tick();
 actionButton._fire("click"); await tick();
 const pluginRows = [...document.querySelectorAll(".menu .menu-item")];
 const rowFor = (label) => pluginRows.find((row) => row.querySelector(".menu-lb")?.textContent === label);
-ok("the header menu offers Pin, then a row per plugin action", pluginRows.length === 5 && pluginRows[0].querySelector(".menu-lb")?.textContent === "Pin to top" && !!rowFor("Inspect") && !!rowFor("Long action") && !!rowFor("Glyph"));
+ok("the header menu offers Pin and Stop, then a row per plugin action", pluginRows.length === 6 && pluginRows[0].querySelector(".menu-lb")?.textContent === "Pin to top" && !!rowFor("Inspect") && !!rowFor("Long action") && !!rowFor("Glyph"));
 ok("an iconed menu declares itself, so every row shares one label column",
   document.querySelector(".menu").classList.contains("menu-iconed") && pluginRows.every((row) => !!row.querySelector(".menu-ic")));
 ok("an unnamed single-glyph icon renders as that glyph", rowFor("Glyph").querySelector(".menu-ic").textContent === "★");

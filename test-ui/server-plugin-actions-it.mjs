@@ -33,7 +33,7 @@ ok("the session menu offers the engine's action for that session", menu.length =
 ok("other sessions don't get it", !(await resolveActions("session.menu", context("T", "session"))).length);
 ok("it is offered synchronously too (no `when` to wait on)", resolveImmediateActions("terminal.header", context("S", "terminal")).length === 1);
 actionButton._fire("click"); await tick();
-ok("the terminal header menu offers it after Pin", [...document.querySelectorAll(".menu .menu-lb")].map((el) => el.textContent).join() === "Pin to top,Disable thing");
+ok("the terminal header menu offers it after Pin and Stop", [...document.querySelectorAll(".menu .menu-lb")].map((el) => el.textContent).join() === "Pin to top,Stop session,Disable thing");
 closeMenu(); await tick();
 
 ws.clear();

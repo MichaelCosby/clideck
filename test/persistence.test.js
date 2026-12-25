@@ -200,6 +200,38 @@ test('closing a live session removes its persisted row across engine restart', a
   }
 });
 
+test('stopping a session ends its process, keeps it dormant, and it can be resumed', async () => {
+  const dataDir = temporaryDirectory('clideck-next-stop-');
+  let running = [];
+  const server = new HeadlessServer({ port: 0, dataDir, autoSaveMs: 0,
+    runningSessions: { update(ids) { running = ids; }, clear() {} } });
+  let client;
+  try {
+    client = await connect((await server.listen()).url);
+    const send = (message) => client.socket.send(JSON.stringify(message));
+    send({ type: 'session.create', provider: 'shell', name: 'Stop me', cwd: dataDir });
+    const { sessionId, pid } = await waitFor(client.messages, (event) => event.type === 'session.created');
+    assert.deepEqual(running, [sessionId]);
+    send({ type: 'input', sessionId, data: 'unsent text' });
+    send({ type: 'session.stop', sessionId });
+    const stopped = await waitFor(client.messages, (event) => event.type === 'session.created' && event.live === false);
+    assert.equal(stopped.name, 'Stop me');
+    assert.throws(() => process.kill(pid, 0), /ESRCH/, 'the process is gone');
+    assert.deepEqual(running, [], 'it is not brought back when CliDeck restarts');
+    assert.equal(server.persistence.has(sessionId), true);
+
+    send({ type: 'session.stop', sessionId });   // already stopped: nothing happens
+    send({ type: 'session.resume', sessionId });
+    const resumed = await waitFor(client.messages, (event) => event.type === 'session.created' && event.live !== false && event.pid !== pid);
+    assert.equal(resumed.sessionId, sessionId);
+    assert.equal(client.messages.some((event) => event.type === 'session.closed'), false);
+  } finally {
+    client?.socket.close();
+    await server.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test('a session whose process exits becomes dormant without leaving the session panel', async () => {
   const dataDir = temporaryDirectory('clideck-next-natural-exit-');
   const server = new HeadlessServer({ port: 0, dataDir, autoSaveMs: 0 });

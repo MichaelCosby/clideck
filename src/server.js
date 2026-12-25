@@ -1733,6 +1733,7 @@ class HeadlessServer {
       }
       return;
     }
+    if (message.type === 'session.stop') { session.stop(); return; }
     if (message.type === 'prompt') session.sendPrompt(message.text, { fromUser: true });
     else if (message.type === 'input') {
       if (message.userActivity === true) session.markUserActivity();
