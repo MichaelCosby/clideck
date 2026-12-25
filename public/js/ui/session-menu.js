@@ -10,6 +10,7 @@ import { copyText, askAddress } from "../util.js";
 import { openThemePicker } from "./theme-picker.js";
 import { restartWithTheme } from "../terminal-themes.js";
 import { pastePayload } from "./paste.js";
+import { pasteKeys } from "./hotkeys.js";
 import { toast } from "./toast.js";
 import { pickAndUpload } from "./drop.js";
 
@@ -103,7 +104,8 @@ export function stopItem(id, items) {
 }
 
 async function pasteInto(id) {
-  try { const t = await navigator.clipboard.readText(); if (t) send(userInputFrame(id, pastePayload(t))); } catch {}
+  try { const t = await navigator.clipboard.readText(); if (t) send(userInputFrame(id, pastePayload(t))); }
+  catch { toast({ id: "paste-blocked", type: "error", title: "Not pasted", body: `The browser does not let this menu read the clipboard. Click in the terminal and press ${pasteKeys()}.` }); }
 }
 
 function baseItems(id, opts) {

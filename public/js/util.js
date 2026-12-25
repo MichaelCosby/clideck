@@ -62,19 +62,36 @@ export function debounce(fn, ms) {
   return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
 }
 
-// Copy text to the clipboard. Localhost is a secure context so the async API works;
-// fall back to a hidden textarea for anything that lacks it. Resolves to success bool.
+// Copy text to the clipboard; resolves to whether it worked. Browsers offer the clipboard API only over https and
+// on localhost. Anywhere else the older copy command is used, which needs a click or key press moments before.
 export async function copyText(text) {
   const s = String(text == null ? "" : text);
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(s); return true; }
   } catch {}
+  return copyWithCommand(s);
+}
+function copyWithCommand(s) {
+  if (typeof navigator !== "undefined" && navigator.userActivation && !navigator.userActivation.isActive) return false;
+  // Answering the copy event leaves focus and selections alone.
+  let answered = false;
+  const onCopy = (e) => { e.clipboardData.setData("text/plain", s); e.preventDefault(); e.stopImmediatePropagation(); answered = true; };
   try {
-    const ta = document.createElement("textarea");
+    window.addEventListener("copy", onCopy, true);
+    if (document.execCommand("copy") && answered) return true;
+  } catch {} finally { try { window.removeEventListener("copy", onCopy, true); } catch {} }
+  // Some browsers send that event only when text is selected.
+  const focused = document.activeElement;
+  let ta;
+  try {
+    ta = document.createElement("textarea");
     ta.value = s; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
     document.body.appendChild(ta); ta.select();
-    const ok = document.execCommand("copy"); ta.remove(); return ok;
-  } catch { return false; }
+    return document.execCommand("copy");
+  } catch { return false; } finally {
+    if (ta) ta.remove();
+    if (focused && focused !== document.body && focused.focus) focused.focus({ preventScroll: true });
+  }
 }
 
 // Inline name-edit, shared by the terminal header and the sidebar row so both behave identically

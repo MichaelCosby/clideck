@@ -34,7 +34,7 @@ export function applyBrowserPrefs(prefs, sections) {
 export function savedConfigBarrier() {
   if (!store.connected) return Promise.reject(new Error("Reconnect before backing up or restoring."));
   return new Promise((resolve, reject) => {
-    const requestId = "backup-" + crypto.randomUUID();
+    const requestId = "backup-" + Date.now().toString(36) + Math.random().toString(36).slice(2);   // crypto.randomUUID needs https or localhost
     const off = store.on("config", (event) => {
       if (event?.requestId !== requestId) return;
       clearTimeout(timer); off(); resolve();

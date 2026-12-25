@@ -31,7 +31,7 @@ function findChrome() {
 
 let browserPromise = null;
 function browser() {
-  browserPromise ||= chromium.launch({ executablePath: findChrome(), args: ['--no-sandbox'] });
+  browserPromise ||= chromium.launch({ executablePath: findChrome(), args: ['--no-sandbox', '--host-resolver-rules=MAP clideck.test 127.0.0.1'] });
   return browserPromise;
 }
 
@@ -41,14 +41,14 @@ async function closeBrowser() {
 }
 
 // A fresh engine and page. The tour and first-run tips are marked seen so they do not cover the UI.
-async function openApp(t, { config = {}, viewport = { width: 1300, height: 860 } } = {}) {
+async function openApp(t, { config = {}, viewport = { width: 1300, height: 860 }, host = '' } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'clideck-browser-'));
   const work = mkdtempSync(join(tmpdir(), 'clideck-browser-work-'));
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify({
     onboarding: { completed: true, seenTips: ['guided-tour', 'about-me'] },
     ...config,
   }));
-  const server = new HeadlessServer({ port: 0, dataDir, autoSaveMs: 0 });
+  const server = new HeadlessServer({ port: 0, dataDir, autoSaveMs: 0, ...(host && { host: '0.0.0.0' }) });
   const { httpUrl } = await server.listen();
   const context = await (await browser()).newContext({ viewport });
   const page = await context.newPage();
@@ -61,7 +61,9 @@ async function openApp(t, { config = {}, viewport = { width: 1300, height: 860 }
     rmSync(dataDir, { recursive: true, force: true });
     rmSync(work, { recursive: true, force: true });
   });
-  await page.goto(httpUrl);
+  // Another hostname over http is not a secure context, unlike 127.0.0.1. An engine bound to this machine only
+  // would refuse its connection.
+  await page.goto(host ? `http://${host}:${new URL(httpUrl).port}` : httpUrl);
   await page.locator('#new-btn').waitFor();
   return {
     page, server, work, errors,

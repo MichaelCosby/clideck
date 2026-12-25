@@ -15,7 +15,7 @@ import { appliedXterm } from "../terminal-themes.js";
 import { openTerminalMenu } from "./session-menu.js";
 import { toast } from "./toast.js";
 import { closePromptDropdown, registerTerminalFocus } from "./prompts.js";
-import { attachToTerminal } from "./hotkeys.js";
+import { attachToTerminal, copyOrExplain } from "./hotkeys.js";
 import { pastePayload } from "./paste.js";
 import { isEditingKey, userInputFrame } from "./user-activity.js";
 import { uploadFiles } from "./drop.js";
@@ -198,11 +198,10 @@ export function initTerminal() {
     send({ type: "input", sessionId: s.id, data });
   });
 
-  // navigator.clipboard only: copyText's textarea fallback would steal focus from the terminal on every selection.
   term.onSelectionChange(debounce(() => {
     const s = store.active();
     if (!s || !term.hasSelection() || !copyOnSelectEnabled(s)) return;
-    navigator.clipboard?.writeText(term.getSelection()).catch(() => {});
+    copyOrExplain(term.getSelection());
   }, 150));
 
   scrollBtn = document.getElementById("scroll-btn");

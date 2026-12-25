@@ -9,6 +9,7 @@ import { pastePayload } from "./paste.js";
 import { userInputFrame } from "./user-activity.js";
 import { toast } from "./toast.js";
 import { store } from "../store.js";
+import { copyText } from "../util.js";
 import { handleTerminalKey } from "./prompts.js";
 
 const registry = new Map();                 // normalized combo → { pluginId, callback }
@@ -18,7 +19,17 @@ const IS_MAC = /Mac|iPhone|iPad/i.test((typeof navigator !== "undefined" && (nav
 export function ctrlVPasteEnabled() {
   try { return localStorage.getItem("clideck.ctrlVPaste") === "true"; } catch { return false; }
 }
-const writeClipboard = (text) => { try { if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text); } catch {} return null; };
+// The shortcut that always pastes, since the browser handles it. Plain Ctrl+V goes to the terminal unless enabled.
+export const pasteKeys = () => IS_MAC ? "Cmd+V" : ctrlVPasteEnabled() ? "Ctrl+V" : "Ctrl+Shift+V";
+// For copies made by a selection or a program: say so when this address is why nothing was copied. Over https or
+// on localhost a refusal has passing causes, such as another window having focus.
+export async function copyOrExplain(text, always = false) {
+  const ok = await copyText(text);
+  const blocked = !(navigator.clipboard && navigator.clipboard.writeText);
+  if (!ok && (blocked || always)) toast({ id: "copy-blocked", type: "error", title: "Not copied",
+    body: blocked ? "The browser blocked it because CliDeck is open over plain http. Open it over https or on localhost to allow copying." : "The browser refused to copy." });
+  return ok;
+}
 
 // macOS only binds Cmd+V to native Paste. Guard the asynchronous read against focus/session changes.
 async function pasteOnMac(term) {
@@ -143,8 +154,7 @@ function attachClipboardOscHandler(term, isReplaying) {
     if (isReplaying && isReplaying()) return true;
     const text = decodeOsc52(data);
     if (!text) return false;
-    const p = writeClipboard(text);
-    return p ? p.then(() => true, () => false) : false;
+    return copyOrExplain(text);
   });
 }
 
@@ -168,7 +178,7 @@ export function attachToTerminal(term, getProvider, isReplaying) {
     if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === "KeyC" && term.hasSelection && term.hasSelection()) {
       e.preventDefault();
       const sel = term.getSelection ? term.getSelection() : "";
-      if (sel) writeClipboard(sel);
+      if (sel) copyOrExplain(sel, true);
       return false;
     }
 
