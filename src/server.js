@@ -2260,7 +2260,9 @@ class HeadlessServer {
 
   createTellDelivery() {
     const deliver = createSessionDelivery(this);
-    return (row, options) => {
+    return async (row, options) => {
+      const target = this.sessions.get(row.sessionId);
+      if (this.persistence.get(row.sessionId) && (!target || target.closed)) return { state: 'waiting', message: 'The session is stopped.' };
       const from = this.persistence.get(row.fromId);
       return deliver({ ...row, source: { fromId: row.fromId, fromName: from?.name || '' } }, options);
     };
@@ -2305,7 +2307,11 @@ class HeadlessServer {
       return;
     }
     if (result.state === 'failed') sendJson(res, 409, { ok: false, error: 'not_delivered', message: result.message });
-    else sendJson(res, 200, { ok: true, state: result.state, ...(result.state === 'queued' && { reason: result.message }) });
+    else sendJson(res, 200, { ok: true, state: result.state, ...(result.state === 'queued' && {
+      reason: result.message,
+      // A shell or a custom command has no prompt a failure notice could be delivered to.
+      reportsFailure: getProvider(caller.entry.provider)?.supportsAsk === true,
+    }) });
   }
 
   // An ask that timed out is still answered: the reply goes to the asking session as a message once it is free.

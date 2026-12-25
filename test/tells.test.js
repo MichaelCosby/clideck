@@ -85,6 +85,19 @@ test('a queued message waits for a plugin\'s turn, and the sender is woken when 
   assert.match(notice, /"FYI\."/);
 });
 
+test('a sender that cannot receive messages is not promised a failure notice', async (t) => {
+  const { server, peer, tell } = await fixture(t);
+  peer.writeInput('draft', { fromUser: true });
+  assert.match((await tell('peer', 'One.')).out, /you will be told if it cannot/);
+  server.persistence.update('sender', { provider: 'shell' });
+  assert.match((await tell('peer', 'Two.')).out, /you will not be told if it fails/);
+  server.sessions.delete('peer');
+  await server.tells.pump('peer');
+  assert.equal(server.tells.rows[0].reason, 'The session is stopped.');
+  server.removeSessionState('peer');
+  assert.equal(server.agentErrors.records.size, 0, 'no notice is queued for a shell');
+});
+
 test('stopped, unknown and unsupported targets are refused at once', async (t) => {
   const { server, tell } = await fixture(t);
   server.persistence.register({ id: 'stopped', name: 'stopped', provider: { id: 'claude-code' }, cwd: tmpdir(), projectId: null });

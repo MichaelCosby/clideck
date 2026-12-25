@@ -111,7 +111,7 @@ class Tells {
     } catch (error) { result = { state: 'waiting', message: error.message }; }
     if (!this.rows.includes(row)) return true;
     if (result.state === 'sent') return this.finish(row, 'delivered', result.message);
-    if (row.pending.phase === 'delivering') return this.finish(row, 'failed', `${result.message} Check the session before sending it again.`);
+    if (row.pending.phase === 'delivering') return this.finish(row, 'failed', 'Typing it in was interrupted, so it may or may not have arrived. Check the session before sending it again.');
     if (result.state === 'error') return this.finish(row, 'failed', result.message);
     row.reason = result.message;
     return false;

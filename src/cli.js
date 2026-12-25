@@ -46,7 +46,7 @@ function usage(pluginCommands = []) {
     'Use current addresses from agents, not old handoffs. last-active is recorded activity, not a shutdown time.',
     'Create starts a sibling session; by default it uses your own agent, working directory, and project.',
     '--model (create) starts a Claude session on that model, such as sonnet or haiku, without changing Claude\'s own default.',
-    'Tell sends a message that needs no answer and returns at once. If the target cannot take it yet, it is queued for up to 4 hours; you hear back only if it is not delivered.',
+    'Tell sends a message that needs no answer and returns at once. If the target cannot take it yet, it is queued for up to 4 hours; an agent that can receive messages hears back if it is not delivered.',
     'Normal asks require an idle target and wait for its answer.',
     `--timeout (ask, prompt, annotate) is a number plus ms, s, m or h, such as 30s, 10m or 1.5h: at most ${MAX_TIMEOUT_TEXT}, default 10m.`,
     'If the target is working, --steer injects guidance immediately and returns without waiting.',
@@ -617,7 +617,7 @@ async function runTell(args, env, io) {
   });
   io.stdout.write(options.json ? `${JSON.stringify(result)}\n`
     : result.state === 'delivered' ? 'delivered\n'
-      : `queued: ${result.reason}\nIt will be delivered automatically. Do not resend it; you will be told if it cannot be delivered.\n`);
+      : `queued: ${result.reason}\nIt will be delivered automatically. Do not resend it; ${result.reportsFailure ? 'you will be told if it cannot be delivered.' : 'this session cannot receive messages, so you will not be told if it fails.'}\n`);
 }
 
 async function runShow(args, env, io) {
