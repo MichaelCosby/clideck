@@ -81,18 +81,21 @@ test('monitor failures notify their creator without blocking checks or completin
     deliver: async () => { findings++; return { state: 'sent' }; }, reportError: e => f.errors.report(e), clearError: key => f.errors.clear(key) });
   m.start(); t.after(() => m.close()); const id = m.add(definition);
   await m.tick(); await f.errors.tick();
-  assert.equal(f.sent.length, 0);
-  f.advance(30_000); await m.tick(); await f.errors.tick();
+  const retry = async times => { for (let i = 0; i < times; i++) { f.advance(60_000); await m.tick(); await f.errors.tick(); } };
+  await retry(4); assert.equal(f.sent.length, 0);
+  await retry(1);
   assert.equal(f.sent.length, 1); assert.equal(f.sent[0].sessionId, 'creator');
-  assert.match(f.sent[0].text, /Command exited 127: ggo: not found/);
-  assert.match(f.sent[0].text, new RegExp(`clideck monitor remove '${id}'`));
-  assert.match(f.sent[0].text, /Original add command: clideck monitor add/);
+  assert.equal(f.sent[0].text, 'Monitor "Inbox" still fails after 5 retries. Checks will continue. Details: clideck errors');
+  const [{ details }] = f.errors.list('creator');
+  assert.match(details, /Command exited 127: ggo: not found/);
+  assert.match(details, new RegExp(`clideck monitor remove '${id}'`));
+  assert.match(details, /Original add command: clideck monitor add/);
   assert.equal(m.rows[0].wakeCount, 0); assert.equal(m.rows[0].state, 'error'); assert.equal(m.rows[0].pending, null);
   assert.equal(f.errors.records.get(`monitor:${id}:check`).resumeSession, false);
-  f.advance(60_000); await m.tick(); await f.errors.tick(); assert.equal(runs, 3); assert.equal(f.sent.length, 1);
+  await retry(1); assert.equal(runs, 7); assert.equal(f.sent.length, 1);
   code = 0; f.advance(120_000); await m.tick(); assert.equal(f.errors.records.size, 0); assert.equal(m.rows[0].baseline, true);
-  code = 127; f.advance(30_000); await m.tick(); await f.errors.tick(); assert.equal(f.sent.length, 1);
-  f.advance(30_000); await m.tick(); await f.errors.tick(); assert.equal(f.sent.length, 2);
+  code = 127; await retry(5); assert.equal(f.sent.length, 1);
+  await retry(1); assert.equal(f.sent.length, 2);
   m.act({ action: 'remove', id }); assert.equal(f.errors.records.size, 0); assert.equal(findings, 0);
 });
 
@@ -102,7 +105,7 @@ test('a blocked error recipient does not hold successful monitor checks or sched
     deliver: async () => ({ state: 'sent' }), reportError: e => f.errors.report(e), clearError: key => f.errors.clear(key) });
   m.start(); t.after(() => m.close()); m.add({ ...definition, mode: 'until-success', at: 100_001, everyMs: null });
   f.advance(1); await m.tick(); await f.errors.tick(); assert.equal(m.rows[0].state, 'error');
-  code = 0; f.advance(30_000); await m.tick(); assert.equal(m.rows[0].state, 'complete'); assert.equal(f.errors.records.size, 0);
+  code = 0; f.advance(60_000); await m.tick(); assert.equal(m.rows[0].state, 'complete'); assert.equal(f.errors.records.size, 0);
 });
 
 test('target deletion and delivery errors notify creator while preserving undelivered findings', async t => {
@@ -140,7 +143,7 @@ test('failure of feedback storage cannot strand checks, change uncertain deliver
   m.start(); t.after(() => m.close()); const id = m.add({ ...definition, mode: 'until-success' });
   await m.tick(); assert.equal(m.rows[0].state, 'error');
   assert.equal(JSON.parse(fs.readFileSync(m.path, 'utf8')).monitors[0].state, 'error');
-  fail = false; f.advance(30_000); await m.tick(); assert.equal(m.rows[0].state, 'uncertain');
+  fail = false; f.advance(60_000); await m.tick(); assert.equal(m.rows[0].state, 'uncertain');
   m.act({ action: 'remove', id }); assert.deepEqual(JSON.parse(fs.readFileSync(m.path, 'utf8')).monitors, []);
 });
 

@@ -104,11 +104,12 @@ clideck monitor pause <id>
 - One command runs at a time: 30 seconds and 64 KiB combined output per check,
   intervals from 30 seconds to 30 days, and at most 100 monitors. Failed checks
   back off; waking the computer does not replay every missed interval.
-- Two consecutive check failures notify the creating agent once until recovery,
-  including when `--wake` targets someone else. The first failure retries after
-  30 seconds; target and delivery errors report immediately. Notices include the
-  error and pause/remove/original-add commands so the agent can correct and replace
-  the monitor (choose a future `--at` for a failed one-shot). Errors never
+- A failed check retries once a minute, up to five times. If every retry fails,
+  the creating agent gets one short notice until recovery, including when `--wake`
+  targets someone else; checks then back off. Target and delivery errors report
+  immediately. `clideck errors` has the error and the pause/remove/original-add
+  commands, so the agent can correct and replace the monitor (choose a future
+  `--at` for a failed one-shot). Errors never
   complete one-shot monitors; a waiting error notice does not stop checks.
   A stopped creator waits for manual resume unless it is also the target with
   `--resume-session` enabled. A deleted creator is never replaced by another agent.

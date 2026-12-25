@@ -105,9 +105,15 @@ test('one shared runner, no overlaps; pause/removal cancels only its own check',
 test('error backoff and missed intervals do not cause catch-up storms', async t => {
   let calls = 0;
   const f = fixture(t, { run: async () => { calls++; throw Error('network unavailable'); } }); f.manager.add(d);
-  await f.manager.tick(); assert.equal(f.manager.rows[0].nextCheckAt, 130_000);
-  f.advance(30_000); await f.manager.tick(); assert.equal(f.manager.rows[0].nextCheckAt, 190_000);
-  f.advance(10_000_000); await f.manager.tick(); await f.manager.tick(); assert.equal(calls, 3);
+  let now = 100_000;
+  for (let i = 0; i < 5; i++) { // Five retries, one minute apart.
+    await f.manager.tick(); assert.equal(f.manager.rows[0].nextCheckAt, now + 60_000);
+    f.advance(60_000); now += 60_000;
+  }
+  await f.manager.tick(); assert.equal(f.manager.rows[0].nextCheckAt, now + 60_000);
+  f.advance(60_000); now += 60_000;
+  await f.manager.tick(); assert.equal(f.manager.rows[0].nextCheckAt, now + 120_000);
+  f.advance(10_000_000); await f.manager.tick(); await f.manager.tick(); assert.equal(calls, 8);
 });
 
 test('unchanged pending status does not write or broadcast repeatedly; session-ready retries promptly', async t => {
