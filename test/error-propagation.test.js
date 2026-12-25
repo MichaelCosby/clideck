@@ -121,10 +121,14 @@ test('a real misspelled check reaches its creating session through actual paste 
   assert.equal(added.code, 0); const id = JSON.parse(added.stdout).id;
   await f.server.monitors.tick(); await f.server.agentErrors.tick();
   assert.equal(f.writes.length, 0, 'one failed check should not wake the agent');
-  f.server.monitors.act({ action: 'check', id });
-  await f.server.monitors.tick(); await f.server.agentErrors.tick();
+  for (let i = 0; i < 5; i++) {
+    f.server.monitors.act({ action: 'check', id });
+    await f.server.monitors.tick(); await f.server.agentErrors.tick();
+  }
   assert.equal(f.writes.filter(value => value === '\r').length, 1);
-  assert.match(f.writes[0], /Command exited 127/); assert.match(f.writes[0], new RegExp(`monitor remove '${id}'`));
+  assert.match(f.writes[0], /Monitor "Broken inbox" still fails after 5 retries/); assert.doesNotMatch(f.writes[0], /exited 127/);
+  const [notice] = JSON.parse((await cli(['errors', '--json'], f.env)).stdout);
+  assert.match(notice.details, /Command exited 127/); assert.match(notice.details, new RegExp(`monitor remove '${id}'`));
   assert.equal(f.server.monitors.rows[0].state, 'error'); assert.equal(f.server.monitors.rows[0].wakeCount, 0);
   const removed = await cli(['monitor', 'remove', id], f.env); assert.equal(removed.code, 0);
   assert.equal(f.server.monitors.rows.length, 0); assert.equal(f.server.agentErrors.records.size, 0);

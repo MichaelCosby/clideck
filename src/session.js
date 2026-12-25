@@ -5,6 +5,7 @@ const pty = require('./pty');
 const { Screen } = require('./screen');
 const { ScreenMirror } = require('./screen-mirror');
 const { migrateLegacyHooks } = require('./legacy-hooks');
+const { taskPreview } = require('./task-preview');
 const { hasNonemptyFile, waitForNonemptyFile } = require('./transcript-file');
 const { augmentedPath } = require('./custom-command');
 const { nativeProfile } = require('./session-archive');
@@ -134,6 +135,7 @@ class AgentSession extends EventEmitter {
     this.lastUpdate = '';
     this.latestUpdate = '';
     this.turnStarted = false;
+    this.currentTask = '';
     this.closed = false;
     // For telling a launch that failed from an agent that ran: when it started, what it printed first, and
     // whether anyone has given it input since.
@@ -403,7 +405,10 @@ class AgentSession extends EventEmitter {
       this.observedCodexTurn = event.turn_id;
       this.handleHook('start', { turn_id: event.turn_id });
     } else if (event.turn_id === this.activeHookTurn) {
-      if (event.type === 'task_complete') {
+      if (event.type === 'item_completed') {
+        const parts = event.item?.phase === 'commentary' && event.item.content;
+        if (this.turnOpen && Array.isArray(parts)) this.updateTask(parts.find((part) => part?.type === 'text')?.text);
+      } else if (event.type === 'task_complete') {
         this.handleHook('stop', {
           turn_id: event.turn_id,
           last_assistant_message: event.last_agent_message,
@@ -468,6 +473,7 @@ class AgentSession extends EventEmitter {
     const candidate = latestAgentText(menu.choices.length ? stripMenu(lines) : lines, this.userPrompts);
     if (!candidate || candidate === this.baselineCandidate || candidate === this.lastUpdate) return;
     this.lastUpdate = candidate;
+    this.updateTask(candidate);
     this.emitAgentUpdate(candidate);
   }
 
@@ -529,6 +535,12 @@ class AgentSession extends EventEmitter {
     this.lastUpdate = '';
   }
 
+  // One line on what this turn is doing, for `clideck agents`.
+  updateTask(text) {
+    const preview = taskPreview(text);
+    if (preview) this.currentTask = preview;
+  }
+
   setUnused(value) {
     if (this.unused === value) return;
     this.unused = value;
@@ -557,6 +569,7 @@ class AgentSession extends EventEmitter {
     this.baselineCandidate = candidate;
     this.lastUpdate = '';
     this.pendingFinalText = '';
+    this.currentTask = '';
     return replied;
   }
 
@@ -564,6 +577,7 @@ class AgentSession extends EventEmitter {
   endWithoutReply() {
     if (this.turnStarted) this.emit('turn-without-reply');
     this.turnStarted = false;
+    this.currentTask = '';
   }
 
   finishTurn() {
@@ -606,7 +620,12 @@ class AgentSession extends EventEmitter {
     if (turnId && this.completedHookTurns.has(turnId)) return;
     // Codex can submit several prompts (including steering) within one turn.
     // Record those before the duplicate-start lifecycle guard.
-    if (route === 'start') { this.setUnused(false); this.recordNativePrompt(payload); }
+    if (route === 'start') {
+      this.setUnused(false);
+      if (turnId && this.activeHookTurn && turnId !== this.activeHookTurn) this.currentTask = '';
+      this.recordNativePrompt(payload);
+      if (!this.provider.userText) this.updateTask(payload.prompt);
+    }
     if (turnId && route === 'start' && turnId === this.activeHookTurn) return;
     if (turnId && (route === 'stop' || route === 'idle') && this.activeHookTurn && turnId !== this.activeHookTurn) return;
     this.setModel(this.provider.model?.(payload));
@@ -675,12 +694,16 @@ class AgentSession extends EventEmitter {
             this.pendingPromptEchoes = [];
             this.turnOpen = false;
             this.emit('turn-without-reply');
+            this.currentTask = '';
           }
         }
       }
       return;
     }
-    if (route === 'menu') this.analyzeScreen();
+    if (route === 'menu') {
+      this.analyzeScreen();
+      if (this.turnOpen) this.updateTask(this.provider.toolTask?.(payload));
+    }
   }
 
   completeHookTurn(turnId) {
@@ -706,6 +729,8 @@ class AgentSession extends EventEmitter {
     // against conversation history: repeated identical messages are valid.
     const match = this.pendingPromptEchoes.findIndex(expected => expected.text === text
       || this.provider.promptEchoMatches?.(expected.text, text));
+    // Claude reports a finished sub-agent as a prompt of its own (<task-notification>…), which says nothing here.
+    if (!/^<[a-z-]+>/.test(text)) this.updateTask(match === -1 ? text : this.pendingPromptEchoes[match].text);
     if (match !== -1) {
       const [expected] = this.pendingPromptEchoes.splice(match, 1);
       // A native prompt echo after Enter, not a paste or the next completion,
@@ -771,6 +796,7 @@ class AgentSession extends EventEmitter {
     this.endReply('Another request took over this turn.');
     this.flushScreen();
     this.baselineCandidate = this.currentCandidate();
+    this.currentTask = '';
     this.pendingFinal = false;
     this.pendingFinalText = '';
     this.turnOpen = true;
@@ -817,6 +843,7 @@ class AgentSession extends EventEmitter {
         pending.submitted = true;
         echo.submitted = true;
         this.setUnused(false);
+        if (this.turnOpen) this.updateTask(prompt);
         this.terminal.write('\r');
         pending.resolve({ ok: true });
         if (!this.submitRetryTimer) this.pendingSubmission = null;

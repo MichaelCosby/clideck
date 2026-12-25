@@ -18,6 +18,11 @@ const claudeProvider = {
   screen,
   requiresSessionStart: true,
   contextUsage: claudeContextUsage,
+  // What a tool call says the main agent is working on (a sub-agent's calls carry agent_id).
+  toolTask(payload) {
+    if (payload.agent_id || payload.tool_name !== 'TaskCreate') return '';
+    return payload.tool_input?.activeForm || payload.tool_input?.subject || '';
+  },
   watchTitle: watchClaudeTitle,
   model: (payload) => payload.model?.display_name || payload.model?.id,
   modelId: (payload) => payload.model?.id,

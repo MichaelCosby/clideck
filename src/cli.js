@@ -315,7 +315,8 @@ function formatAgents(agents, { all = false } = {}) {
   const addressCounts = new Map();
   for (const agent of agents) addressCounts.set(agent.address, (addressCounts.get(agent.address) || 0) + 1);
   const row = (agent) => `${oneLine(agent.name || agent.id)} | ${agentStatus(agent)}`
-    + `${agent.caller ? ' self' : ''} | ${oneLine(agent.provider)}`
+    + `${agent.caller ? ' self' : ''}${agent.previewIsCurrentTask ? ` · ${oneLine(agent.lastPreview)}` : ''}`
+    + ` | ${oneLine(agent.provider)}`
     + ` | ask=${JSON.stringify(agent.address)}${addressCounts.get(agent.address) > 1 ? ` id=${agent.id}` : ''}`
     + `${agent.supportsAsk === false ? ' no-ask' : ''}`
     + `${agent.lastActive ? ` | last-active=${agent.lastActive}` : ''}`;
