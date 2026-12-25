@@ -78,6 +78,8 @@ let renameHandle = null;
 let replayWrites = 0;
 const clockFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const stampFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+// From here the header says how long ago the last reply was; a bare "9:14 AM" could be any day.
+const OLD_REPLY_MS = 6 * 60 * 60000;
 const tokenFormat = new Intl.NumberFormat();
 
 // Replay is a property of a WRITE, not of its bytes: OSC52 is valid live output but must have no clipboard
@@ -902,18 +904,24 @@ function paintHeaderTelemetry(session) {
   const at = session.lastAgentAt;
   const cold = cacheCold(session);
   clearTimeout(cacheTimer);
+  const age = Date.now() - at, old = Boolean(at) && age >= OLD_REPLY_MS;
   // Re-decide when the cache would expire, then once a minute while cold so the card's "ago" keeps up.
   const ttl = cacheTtl(session.provider);
   if (cold) cacheTimer = setTimeout(repaintCache, 60000);
-  else if (cacheWatched(session)) cacheTimer = setTimeout(repaintCache, Math.max(1000, at + ttl.ms - Date.now() + 250));
-  const sig = at + "|" + (cold ? relTime(at) + "|" + session.contextUsage.usedTokens : "");
+  else if (at) {
+    // …and when the time turns into "7 hours ago", then every ten minutes so that keeps up too.
+    const next = Math.min(old ? 600000 : OLD_REPLY_MS - age, cacheWatched(session) ? ttl.ms - age : Infinity);
+    cacheTimer = setTimeout(repaintCache, Math.max(1000, next + 250));
+  }
+  const shown = old ? relTime(at) : "";
+  const sig = at + "|" + shown + "|" + (cold ? relTime(at) + "|" + session.contextUsage.usedTokens : "");
   if (last._sig === sig) return;
   last._sig = sig;
   last.hidden = !at;
   last.classList.toggle("cold", cold);
   if (!at) return;
   const date = new Date(at), time = clockFormat.format(date), stamp = stampFormat.format(date);
-  const value = document.getElementById("th-last-value"); if (value) value.textContent = time;
+  const value = document.getElementById("th-last-value"); if (value) value.textContent = shown || time;
   const tip = document.getElementById("th-last-tip");
   if (cold) {
     const usage = session.contextUsage;
@@ -921,7 +929,7 @@ function paintHeaderTelemetry(session) {
     last.title = "";   // the card replaces the native tooltip; two would stack
     last.setAttribute("tabindex", "0");   // keyboard users reach the explanation too
     last.setAttribute("aria-describedby", "th-last-tip");
-    last.setAttribute("aria-label", "Last reply at " + time + ". Prompt cache likely expired.");
+    last.setAttribute("aria-label", "Last reply " + (old ? stamp : "at " + time) + ". Prompt cache likely expired.");
     if (tip) tip.innerHTML = '<div class="th-tip-title">Cache likely expired</div>'
       + "<p>The last reply was <b>" + esc(relTime(at)) + "</b>. " + esc(ttl.who) + " keeps a conversation cached for about "
       + esc(ttl.label) + ", so your next message will likely resend all <b>" + esc(tokens) + "</b> tokens without the cache discount.</p>"
@@ -930,7 +938,7 @@ function paintHeaderTelemetry(session) {
     last.title = "Last finalized reply · " + stamp;
     last.removeAttribute("tabindex");
     last.removeAttribute("aria-describedby");
-    last.setAttribute("aria-label", "Last finalized agent reply at " + time);
+    last.setAttribute("aria-label", "Last finalized agent reply " + (old ? stamp : "at " + time));
     if (tip) tip.textContent = "";
   }
 }

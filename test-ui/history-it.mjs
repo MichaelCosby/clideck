@@ -59,7 +59,7 @@ try {
       && rows[0].querySelector(".hist-text").textContent === "first question"
       && rows[2].querySelector(".hist-text").textContent === "second answer";
   })());
-  ok("end of history is explicit", document.querySelector(".hist-more").textContent === "Beginning of conversation");
+  ok("end of history is explicit", document.querySelector(".hist-more").textContent === "Beginning of saved history");
 
   dom.docFire("keydown", { key: "Escape", preventDefault() {}, stopPropagation() {} });
   ok("pointer-opened history returns focus to the terminal", document.activeElement === terminal);
@@ -80,7 +80,7 @@ try {
   const strip = () => [...document.querySelectorAll(".hist-more")].pop();   // always the LIVE modal's status
   const status = strip();
   ok("the strip is passive status, not a control", status.tag === "div" && status.textContent.indexOf("Load older") === -1);
-  ok("resting copy tells you to scroll, it doesn't offer a click", /Scroll up|Beginning of conversation|No saved/.test(status.textContent));
+  ok("resting copy tells you to scroll, it doesn't offer a click", /Scroll up|Beginning of saved history|No saved/.test(status.textContent));
 
   // scrolling near the top pulls the next page in on its own
   const listEl = [...document.querySelectorAll(".hist-list")].pop();

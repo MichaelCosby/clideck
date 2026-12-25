@@ -71,7 +71,7 @@ body.resizing iframe { pointer-events:none; } /* Embedded documents must not tak
 
 .list { flex:1; overflow-y:auto; padding-bottom:14px; }
 .group-head { display:flex; align-items:center; gap:8px; padding:11px 16px 7px; cursor:pointer; user-select:none; }
-.chev { width:9px; height:9px; border-right:1.5px solid var(--faint); border-bottom:1.5px solid var(--faint); transform:rotate(45deg); transition:transform .16s; margin-right:2px; }
+.chev { flex:0 0 9px; height:9px; border-right:1.5px solid var(--faint); border-bottom:1.5px solid var(--faint); transform:rotate(45deg); transition:transform .16s; margin-right:2px; }
 .group-head.collapsed .chev { transform:rotate(-45deg); }
 .group-name { font-size:11px; letter-spacing:.8px; text-transform:uppercase; color:var(--faint); font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .group-count { font-size:11px; color:var(--faint); flex:0 0 auto; font-variant-numeric:tabular-nums; }   /* legible at rest, subordinate to the name (P7) */
@@ -83,8 +83,15 @@ body.resizing iframe { pointer-events:none; } /* Embedded documents must not tak
 .group-head:hover .new-wrap { opacity:1; }
 /* group header actions — folder · ⋮ · + revealed on hover (or while the ⋮ menu is open) */
 .g-actions { margin-left:auto; flex:0 0 auto; display:flex; align-items:center; gap:3px; opacity:0; transition:opacity .14s; }
-.group-head:hover .g-actions, .g-actions:has([aria-expanded="true"]) { opacity:1; }
+.group-head:hover .g-actions, .g-actions:has([aria-expanded="true"], :focus-visible) { opacity:1; }
 .g-actions .new-wrap { margin-left:0; opacity:1; }
+/* Out of sight, they take no room: the name has the line until you reach for them. Overflowing to the LEFT keeps
+   each button exactly where it will appear. Touch screens have no hover, so there they keep their place. */
+@media (hover:hover) {
+  .g-actions { justify-content:flex-end; }
+  .g-actions > * { flex:0 0 auto; }
+  :is(.group-head, .pgroup-head):not(:hover) .g-actions:not(:has([aria-expanded="true"], :focus-visible)) { max-width:0; overflow:hidden; }
+}
 .g-icon { width:24px; height:24px; border-radius:7px; border:1px solid transparent; background:transparent; color:var(--faint); cursor:pointer; display:grid; place-items:center; transition:.14s; }
 .g-icon svg { display:block; }
 .g-icon:hover { background:var(--surface-2); color:var(--text); border-color:var(--border); }
@@ -1187,6 +1194,10 @@ body > .drag-ghost { position:fixed; z-index:500; left:0; top:0; margin:0; point
 .hist-turn-copy:hover { background:var(--surface-3); color:var(--text); }
 @media (hover:none) { .hist-turn-copy { opacity:.7; } }
 .hist-list { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:12px; padding:14px 18px 22px; overscroll-behavior:contain; }
+.hist-beginning { padding:0; border:0; background:transparent; color:var(--accent); font:12px var(--sans); cursor:pointer; }
+.hist-beginning:hover { text-decoration:underline; }
+.hist-beginning:disabled { color:var(--faint); cursor:default; text-decoration:none; }
+.hist-beginning[hidden] { display:none; }
 .hist-more { order:-1; align-self:center; flex:0 0 auto; padding:4px 2px 2px; color:var(--faint); font:500 11px var(--sans); letter-spacing:.2px; user-select:none; }
 .hist-more.error { color:var(--danger); }
 .hist-turn { flex:0 0 auto; max-width:88%; padding:10px 12px; border:1px solid var(--border); border-radius:11px; background:var(--surface-2); }
@@ -1390,7 +1401,9 @@ body > .drag-ghost { position:fixed; z-index:500; left:0; top:0; margin:0; point
    Terminal tab selected. One rule for every child the pane will ever have, present or future, so the next
    viewer that sets a display cannot bring it back. Scoped to the pane; `#pane-body >` outranks a class, so
    it needs no `!important`. */
-#pane-body > [hidden] { display:none; }
+/* Parked, not display:none: a box that is not laid out loses its scroll position, so every document would come
+   back at the top. The terminal is the exception, below: its code relies on a hidden terminal measuring 0. */
+#pane-body > [hidden] { visibility:hidden; position:absolute; inset:0; pointer-events:none; }
 #term-panel[hidden] { display:none; }
 .cd-tabs { flex:0 0 auto; display:flex; gap:2px; padding:7px 10px 0; overflow-x:auto; scrollbar-width:thin; border-bottom:1px solid var(--border); background:var(--bg-side); }
 .cd-tabs[hidden] { display:none; }
@@ -1463,6 +1476,8 @@ body > .drag-ghost { position:fixed; z-index:500; left:0; top:0; margin:0; point
    already reserving that space for plugin actions. */
 .ct-frame, .ct-pdf { flex:1; width:100%; min-height:320px; border:0; background:#fff; }
 .cd-media { display:grid; place-items:center; padding:16px; }
+/* A tall video fits the pane, so its controls stay on screen. */
+.cd-media:has(> .ct-video) { height:100%; box-sizing:border-box; grid-template:minmax(0,1fr) / minmax(0,1fr); }
 .ct-img, .ct-video { max-width:100%; max-height:100%; border-radius:8px; }
 /* Plain text + JSON share one quiet document page. Text wraps naturally (logs and prose remain readable at
    narrow widths); formatted JSON preserves indentation and scrolls horizontally rather than corrupting it. */

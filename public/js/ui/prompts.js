@@ -48,9 +48,22 @@ function searchPrompts(prompts, filter) {
     .sort((a, b) => b.rank - a.rank || a.i - b.i)
     .map((m) => m.p);
 }
+// How much of the title a query matches from its start, ignoring the title's spaces: "lastm" finds "last m", and
+// the length covers the space too, so all of it is highlighted. 0 = no match.
+function promptPrefixLength(name, q) {
+  if (name.startsWith(q)) return q.length;
+  if (/\s/.test(q)) return 0;
+  let matched = 0;
+  for (let i = 0; i < name.length; i++) {
+    if (/\s/.test(name[i])) continue;
+    if (name[i] !== q[matched]) return 0;
+    if (++matched === q.length) return i + 1;
+  }
+  return 0;
+}
 function promptRank(p, q) {
   const name = String(p.name || "").toLowerCase();
-  return name === q ? PROMPT_EXACT : name.startsWith(q) ? PROMPT_PREFIX : name.includes(q) ? RANK_NAME : String(p.text || "").toLowerCase().includes(q) ? RANK_BODY : 0;
+  return name === q ? PROMPT_EXACT : promptPrefixLength(name, q) ? PROMPT_PREFIX : name.includes(q) ? RANK_NAME : String(p.text || "").toLowerCase().includes(q) ? RANK_BODY : 0;
 }
 
 // ── paste into the active terminal + refocus ───────────────────────────────────
@@ -166,6 +179,10 @@ function highlight(text, q) {
   if (i < 0) return esc(text);
   return esc(text.slice(0, i)) + "<mark>" + esc(text.slice(i, i + q.length)) + "</mark>" + esc(text.slice(i + q.length));
 }
+function highlightPromptName(name, q) {
+  const length = q ? promptPrefixLength(name.toLowerCase(), q) : 0;
+  return highlight(name, length ? name.slice(0, length).toLowerCase() : q);
+}
 function truncate(s, n) { return s.length > n ? s.slice(0, n) + "…" : s; }
 
 const NEW_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
@@ -265,7 +282,7 @@ function renderList() {
   for (const p of filtered) {
     const row = node("div", "pl-row");
     const main = node("div", "pl-row-main");
-    const nm = node("div", "pl-name"); nm.innerHTML = highlight(p.name, q);
+    const nm = node("div", "pl-name"); nm.innerHTML = highlightPromptName(p.name, q);
     const tx = node("div", "pl-text"); tx.innerHTML = highlight(p.text, q);
     main.append(nm, tx);
     const actions = node("div", "pl-row-actions");
@@ -543,7 +560,7 @@ function renderAc() {
   acMatches.forEach((p, i) => {
     if (i === acSimilarFrom) list.appendChild(node("div", "pl-ac-group", "Similar matches"));
     const item = node("div", "pl-ac-item" + (i === acSelected ? " sel" : "") + (acSimilarFrom >= 0 && i >= acSimilarFrom ? " similar" : ""));
-    const nm = node("div", "pl-ac-name"); nm.innerHTML = highlight(cfg.main(p), q);
+    const nm = node("div", "pl-ac-name"); nm.innerHTML = (acMode === "prompt" ? highlightPromptName : highlight)(cfg.main(p), q);
     const tx = node("div", "pl-ac-text"); tx.innerHTML = highlight(cfg.sub(p), q);
     item.append(nm, tx);
     item.addEventListener("mousedown", (e) => { e.preventDefault(); closePromptDropdown(); cfg.complete(p); });

@@ -556,7 +556,10 @@ function renderDock() {
   // That was a large part of "the highlighting is intermittent". Only a node whose tab is gone is removed;
   // `releaseItemNode` unmounts a document only when it is closed, replaced or explicitly reloaded.
   const showTerm = activeId === TERMINAL_TAB;
-  const mounted = new Set(items.map((it) => it.node).filter(Boolean));
+  // That holds across SESSIONS too: every session's open documents stay mounted, parked. Sweeping the other
+  // session's out on a switch reloaded its HTML preview and threw away where the reader had scrolled to.
+  const mounted = new Set(), here = new Set(items.map((it) => it.node));
+  for (const e of docks.values()) for (const it of e.items) if (it.node) mounted.add(it.node);
   // ⚠️ WORK OUT WHAT WILL BE VISIBLE BEFORE HIDING ANYTHING. The sweep below used to hide every frame and then
   // unhide the active one, so on EVERY render — a rename, a new tab, a status change — the frame on screen was
   // told false and then true. A plugin that pauses work while hidden would restart it on unrelated renders.
@@ -564,14 +567,17 @@ function renderDock() {
   const visibleNode = activeItem ? bodyFor(activeItem) : null;
   for (const n of [...bodyEl.children]) {
     if (n === termPanel || n === railEl) continue;
-    if (mounted.has(n) || isPluginFrame(n)) { n.hidden = n !== visibleNode; if (isPluginFrame(n)) setPluginFrameVisible(n, n === visibleNode); }
+    // Parked (see #pane-body > [hidden] in app.css), and inert so focus and Tab can never land in one unseen.
+    // Leaving the session still stops its video, as it did when the node was removed.
+    if (!here.has(n) && n.querySelectorAll) for (const media of n.querySelectorAll("video,audio")) media.pause?.();
+    if (mounted.has(n) || isPluginFrame(n)) { n.hidden = n.inert = n !== visibleNode; if (isPluginFrame(n)) setPluginFrameVisible(n, n === visibleNode); }
     else n.remove();
   }
   if (termPanel) termPanel.hidden = !showTerm;
   let active = activeItem || null;
   if (!showTerm) {
     if (active && visibleNode) {
-      visibleNode.hidden = false; if (isPluginFrame(visibleNode)) setPluginFrameVisible(visibleNode, true);
+      visibleNode.hidden = visibleNode.inert = false; if (isPluginFrame(visibleNode)) setPluginFrameVisible(visibleNode, true);
       if (visibleNode.parentNode !== bodyEl) bodyEl.appendChild(visibleNode);
     }
   } else onTerminalShown();          // a hidden terminal measures 0, so it must be refit + refocused on return

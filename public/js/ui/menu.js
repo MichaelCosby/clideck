@@ -30,6 +30,7 @@ export function isMenuOpen() { return !!current; }   // so a host (e.g. the sett
 
 export function openMenu(anchor, items, opts = {}) {
   closeMenu();
+  const modalBelow = document.body.classList.contains("cd-modal-open");
 
   const isPoint = !(anchor && anchor.nodeType === 1);
   const keyboardReturnFocus = opts.returnFocus || (isPoint ? null : anchor);
@@ -162,7 +163,9 @@ export function openMenu(anchor, items, opts = {}) {
   // A modal the menu itself spawned (the folder picker, opened from a form popover's Browse) sits ON TOP —
   // while it's up, the menu must ignore Escape / outside-click / scroll so the modal owns dismissal and the
   // menu stays open behind it. The modal toggles document.body.cd-modal-open for its lifetime.
-  function modalOpen() { return document.body.classList.contains("cd-modal-open"); }
+  // A menu opened FROM a modal (History's Download) lives inside it: the modal was already there, so it must not
+  // silence the menu's own Escape / outside-click, or Escape fell through to the modal and left the menu orphaned.
+  function modalOpen() { return !modalBelow && document.body.classList.contains("cd-modal-open"); }
 
   function onKey(e) {
     if (modalOpen()) return;

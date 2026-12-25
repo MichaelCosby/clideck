@@ -143,3 +143,4 @@ ok("Gemini 5 h → never warns (no documented cache window)", store.activeId ===
 
 if (checks.some(([, pass]) => !pass)) process.exitCode = 1;
 else console.log(`\n${checks.length}/${checks.length} terminal telemetry checks passed`);
+process.exit();   // the header keeps a timer for the age of the last reply
