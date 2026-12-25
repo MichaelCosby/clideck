@@ -595,7 +595,8 @@ function restartAllActive(key) {
   progress();
   ids.forEach((id, i) => setTimeout(() => {
     const s = store.sessions.get(id);
-    if (!s || s.live === false) settle(id, false);
+    // Checked here too: an engine still running an older version ignores onlyIdle and would restart a busy agent.
+    if (!s || s.live === false || s.status === "working" || s.attention) settle(id, false);
     else restartWithTheme(id, { onlyIdle: true });
   }, i * 1000));
 }
