@@ -385,6 +385,7 @@ test('CLI ask errors provide next steps without contaminating stdout', async () 
       ['timeout', /work may still be running/],
       ['unsupported_target', /no-ask marker/],
       ['target_closed', /choose a current peer/],
+      ['no_reply', /Part of the work may be done/],
     ]) {
       response = { error };
       const result = await runCli(['ask', 'Peer', 'Fixture only.'], env);
@@ -397,6 +398,9 @@ test('CLI ask errors provide next steps without contaminating stdout', async () 
     const busy = await runCli(['ask', 'Peer', 'Fixture only.'], env);
     assert.match(busy.stderr, /Re-run with --steer/);
     assert.match(busy.stderr, /Hint: Use clideck ask status/);
+    response = { error: 'timeout', lateReply: true };
+    const late = await runCli(['ask', 'Peer', 'Fixture only.'], env);
+    assert.match(late.stderr, /sent to this session automatically\. Do not resend/);
     response = { error: 'timeout' };
     const prompt = await runCli(['prompt', 'Fixture only?'], env);
     assert.equal(prompt.code, 1);

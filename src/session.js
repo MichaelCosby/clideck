@@ -133,6 +133,7 @@ class AgentSession extends EventEmitter {
     this.baselineCandidate = '';
     this.lastUpdate = '';
     this.latestUpdate = '';
+    this.turnStarted = false;
     this.closed = false;
     // For telling a launch that failed from an agent that ran: when it started, what it printed first, and
     // whether anyone has given it input since.
@@ -526,8 +527,10 @@ class AgentSession extends EventEmitter {
     this.lastUpdate = '';
   }
 
+  // True when the turn ended with a reply.
   finalizeTurn() {
-    if (!this.turnOpen) return;
+    if (!this.turnOpen) return false;
+    let replied = false;
     const hasCanonicalFinal = Boolean(this.pendingFinalText);
     const candidate = this.pendingFinalText
       || (this.provider.screenFinalFallback === false ? '' : this.currentCandidate());
@@ -538,6 +541,7 @@ class AgentSession extends EventEmitter {
       }
       const at = this.now();
       this.lastAgentAt = at;
+      replied = true;
       this.emitProtocol('agent.final', { text: candidate, at });
     }
     this.endReply('The turn ended without a text reply.');
@@ -545,12 +549,20 @@ class AgentSession extends EventEmitter {
     this.baselineCandidate = candidate;
     this.lastUpdate = '';
     this.pendingFinalText = '';
+    return replied;
+  }
+
+  // Tells a waiting ask that the turn it started is over and no reply is coming.
+  endWithoutReply() {
+    if (this.turnStarted) this.emit('turn-without-reply');
+    this.turnStarted = false;
   }
 
   finishTurn() {
     this.pendingPromptEchoes = [];
     this.pendingFinal = false;
-    this.finalizeTurn();
+    if (this.finalizeTurn()) this.turnStarted = false;
+    else this.endWithoutReply();
     this.setStatus(this.backgroundAgents > 0 ? 'working' : 'idle');
   }
 
@@ -566,6 +578,7 @@ class AgentSession extends EventEmitter {
     this.pendingFinal = false;
     this.pendingFinalText = '';
     this.turnOpen = false;
+    this.endWithoutReply();
     this.lastUpdate = '';
     this.setStatus('idle');
   }
@@ -598,6 +611,7 @@ class AgentSession extends EventEmitter {
     if (route === 'start') {
       if (this.replyOwner?.nativeTurnId && turnId && this.replyOwner.nativeTurnId !== turnId) this.endReply('A different native turn started.');
       if (turnId) this.activeHookTurn = turnId;
+      this.turnStarted = true;
       this.beginTurn();
       this.setStatus('working');
       return;
@@ -651,6 +665,7 @@ class AgentSession extends EventEmitter {
             this.endReply('The compaction finished.');
             this.pendingPromptEchoes = [];
             this.turnOpen = false;
+            this.emit('turn-without-reply');
           }
         }
       }

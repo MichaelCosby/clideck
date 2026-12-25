@@ -282,3 +282,42 @@ test('timed out asks remain reserved until the target turn finishes', async () =
   session.emit('event', { type: 'agent.final', text: 'late answer' });
   assert.equal(coordinator.isActive(session.id), false);
 });
+
+test('an ask that timed out sends its reply later, exactly once', async () => {
+  const session = new FakeSession();
+  const late = [];
+  const coordinator = new AskCoordinator(() => {}, (reply) => late.push(reply));
+  const source = { fromId: 'caller', question: 'slow question', acceptsLateReply: true };
+  assert.deepEqual(await coordinator.ask(session, 'slow question', 5, source), { ok: false, error: 'timeout', lateReply: true });
+  session.emit('event', { type: 'agent.final', text: 'late answer' });
+  session.emit('event', { type: 'agent.final', text: 'about something else' });
+  assert.equal(late.length, 1);
+  assert.equal(late[0].answer, 'late answer');
+  assert.equal(late[0].question, 'slow question');
+  assert.equal(late[0].fromId, 'caller');
+  assert.equal(late[0].toId, session.id);
+
+  // Answered in time, or asked by a session that cannot be sent messages: nothing arrives later.
+  const inTime = coordinator.ask(session, 'quick question', 1000, source);
+  session.emit('event', { type: 'agent.final', text: 'quick answer' });
+  assert.deepEqual(await inTime, { ok: true, answer: 'quick answer' });
+  assert.deepEqual(await coordinator.ask(session, 'x', 5, { ...source, acceptsLateReply: false }), { ok: false, error: 'timeout' });
+  session.emit('event', { type: 'agent.final', text: 'unwanted' });
+  assert.equal(late.length, 1);
+});
+
+test('a turn that ends without a reply releases the ask, and the next reply is not mistaken for its answer', async () => {
+  const session = new FakeSession();
+  const late = [];
+  const coordinator = new AskCoordinator(() => {}, (reply) => late.push(reply));
+  const source = { fromId: 'caller', question: 'q', acceptsLateReply: true };
+  const waiting = coordinator.ask(session, 'q', 1000, source);
+  session.emit('turn-without-reply');
+  assert.deepEqual(await waiting, { ok: false, error: 'no_reply' });
+  assert.equal(coordinator.isActive(session.id), false);
+
+  await coordinator.ask(session, 'q', 5, source);
+  session.emit('turn-without-reply');
+  session.emit('event', { type: 'agent.final', text: 'unrelated' });
+  assert.deepEqual(late, []);
+});

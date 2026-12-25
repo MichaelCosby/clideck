@@ -1,4 +1,5 @@
 const http = require('http');
+const { randomUUID } = require('crypto');
 const { serverUrl } = require('./hook-url');
 const { existsSync, statSync } = require('fs');
 const { WebSocketServer, WebSocket } = require('ws');
@@ -254,7 +255,7 @@ class HeadlessServer {
     });
     this.askMetrics = new AskMetrics({ dataDir: this.persistence.dataDir });
     this.askCoordinator = options.askCoordinator
-      || new AskCoordinator((event) => this.broadcast(event));
+      || new AskCoordinator((event) => this.broadcast(event), (reply) => this.reportLateReply(reply));
     this.agentErrors = new AgentErrors({ dataDir: this.persistence.dataDir,
       deliver: createSessionDelivery(this), onChange: event => this.broadcast(event),
       isRelevant: row => Boolean(this.persistence.get(row.sessionId)) && (row.key.startsWith('monitor:')
@@ -2164,7 +2165,13 @@ class HeadlessServer {
       return;
     }
 
-    const source = caller ? { fromId: caller.entry.id, fromName: caller.entry.name || '' } : undefined;
+    const source = caller ? {
+      fromId: caller.entry.id,
+      fromName: caller.entry.name || '',
+      question: request.text,
+      // A shell or custom command has no prompt the reply could be delivered to.
+      acceptsLateReply: getProvider(caller.entry.provider)?.supportsAsk === true,
+    } : undefined;
     const text = caller
       ? `[CliDeck ${request.steer ? 'steer' : 'ask'} from ${sessionAddress(caller.entry, projects)}]\n\n${request.text}`
       : request.text;
@@ -2181,8 +2188,23 @@ class HeadlessServer {
     );
     const statusCode = result.ok ? 200
       : result.error === 'timeout' ? 504
-        : ['busy', 'unavailable', 'target_closed', 'user_typing', 'delivery_interrupted'].includes(result.error) ? 409 : 500;
+        : ['busy', 'unavailable', 'target_closed', 'no_reply', 'user_typing', 'delivery_interrupted'].includes(result.error) ? 409 : 500;
     sendJson(res, statusCode, result);
+  }
+
+  // An ask that timed out is still answered: the reply goes to the asking session as a message once it is free.
+  reportLateReply({ fromId, toId, question, sentAt, answer }) {
+    const entry = this.persistence.get(toId);
+    if (!entry || !this.persistence.get(fromId)) return;
+    const from = sessionAddress(entry, this.configStore.get().projects);
+    const asked = question.replace(/\s+/g, ' ').trim();
+    const time = new Date(sentAt).toTimeString().slice(0, 5);
+    this.agentErrors.report({
+      key: `ask:${randomUUID()}`, sessionId: fromId, operation: `late ask reply from ${from}`.slice(0, 100), text: 'Late ask reply.',
+      message: `[CliDeck late reply from ${from}]\n`
+        + `Your ask from ${time} timed out, but the agent has now finished it. Do not resend it.\n`
+        + `You asked: ${JSON.stringify(asked.length > 200 ? `${asked.slice(0, 199)}…` : asked)}\n\n${answer}`,
+    });
   }
 
   async handlePrompt(req, res) {
