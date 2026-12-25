@@ -3,7 +3,7 @@ const { randomUUID } = require('crypto');
 const { serverUrl } = require('./hook-url');
 const { existsSync, statSync } = require('fs');
 const { WebSocketServer, WebSocket } = require('ws');
-const { AgentSession } = require('./session');
+const { AgentSession, validModelId } = require('./session');
 const {
   AskCoordinator,
   availableAskSession,
@@ -52,6 +52,7 @@ const { AskMetrics } = require('./ask-metrics');
 const { Monitors } = require('./monitors');
 const { createMonitorDelivery } = require('./monitor-delivery');
 const { createSessionDelivery } = require('./session-delivery');
+const { MAX_TELL_TEXT, Tells } = require('./tells');
 const { AgentErrors } = require('./agent-errors');
 const { handleAgentErrorHttp } = require('./agent-error-http');
 const { handleMonitorHttp } = require('./monitor-http');
@@ -257,6 +258,9 @@ class HeadlessServer {
     this.askMetrics = new AskMetrics({ dataDir: this.persistence.dataDir });
     this.askCoordinator = options.askCoordinator
       || new AskCoordinator((event) => this.broadcast(event), (reply) => this.reportLateReply(reply));
+    this.tells = new Tells({ dataDir: this.persistence.dataDir, deliver: this.createTellDelivery(),
+      onFailed: (row, reason) => this.reportFailedTell(row, reason),
+      onDelivered: (row, state, waitedMs) => { if (row.queued) this.askMetrics.tellFinished(row, state, waitedMs); } });
     this.agentErrors = new AgentErrors({ dataDir: this.persistence.dataDir,
       deliver: createSessionDelivery(this), onChange: event => this.broadcast(event),
       isRelevant: row => Boolean(this.persistence.get(row.sessionId)) && (row.key.startsWith('monitor:')
@@ -314,6 +318,7 @@ class HeadlessServer {
     this.startAutoSave();
     this.monitors.start?.();
     this.agentErrors.start();
+    this.tells.start();
     return this.address();
   }
 
@@ -497,6 +502,7 @@ class HeadlessServer {
     }
     this.pluginRequests?.removeSession(sessionId);
     this.agentErrors.clearSession(sessionId);
+    this.tells.removeSession(sessionId);
     this.contentStore.removeSession(sessionId);
     return this.persistence.remove(sessionId);
   }
@@ -527,10 +533,11 @@ class HeadlessServer {
       ));
       return false;
     }
+    const model = provider.id === 'claude-code' && validModelId(message.model);
     return this.startSession({
       provider,
       name: message.name,
-      providerOptions: this.providerLaunchOptions(provider.id),
+      providerOptions: { ...this.providerLaunchOptions(provider.id), ...(model && { model }) },
       command: customCommand?.command || this.commands[provider.id],
       commandId: customCommand?.id,
       commandLabel: customCommand?.label,
@@ -597,6 +604,8 @@ class HeadlessServer {
     if (resumed) providerOptions.resumeHandle = entry.resumeHandle;
     // Back on the model it was last using (Claude would otherwise use the one the conversation started with).
     if (resumed && provider.id === 'claude-code' && entry.modelId) providerOptions.model = entry.modelId;
+    // Never used, so it starts anew: keep the model it was created with.
+    else if (!resumed && provider.id === 'claude-code' && entry.requestedModel) providerOptions.model = entry.requestedModel;
     return { providerOptions, resumed };
   }
 
@@ -806,6 +815,7 @@ class HeadlessServer {
       if (event.type === 'session.created' || (event.type === 'status' && event.state === 'idle')) {
         this.monitors.sessionReady?.(session.id);
         this.agentErrors.sessionReady(session.id);
+        this.tells.sessionReady(session.id);
       }
       if (event.type === 'session.created') this.archive.start(session, this.archiveInfo(session));
       this.archive.event(session, event);
@@ -1943,6 +1953,10 @@ class HeadlessServer {
       await this.handleAsk(req, res);
       return;
     }
+    if (req.method === 'POST' && pathname === '/api/session/tell') {
+      await this.handleAsk(req, res, { tell: true });
+      return;
+    }
     if (req.method === 'POST' && pathname === '/api/session/create') {
       await this.handleCreate(req, res);
       return;
@@ -2004,7 +2018,10 @@ class HeadlessServer {
         session.recordResumeMetadata(resumeMetadata);
         this.persistence.recordResumeMetadata(session.id, resumeMetadata);
       }
-      res.writeHead(204).end();
+      // Claude adds what the hook prints to the turn that is starting. Other agents' hooks don't take text.
+      const notes = match[2] === 'start' && session.provider.id === 'claude-code' ? this.tells.takeReceipts(session.id) : [];
+      if (notes.length) sendJson(res, 200, { context: `[CliDeck delivery note; nothing to do]\n${notes.join('\n')}` });
+      else res.writeHead(204).end();
     } catch {
       res.writeHead(400).end();
     }
@@ -2078,6 +2095,19 @@ class HeadlessServer {
       sendJson(res, 400, { ok: false, error: 'invalid_request' });
       return;
     }
+    if (body.model !== undefined) {
+      const command = message.commandId && this.getCustomCommand(message.commandId);
+      const provider = command ? createCustomCommandProvider(command) : getProvider(message.provider || 'claude-code');
+      if (!validModelId(body.model)) {
+        sendJson(res, 400, { ok: false, error: 'invalid_model', message: 'That is not a model name.' });
+        return;
+      }
+      if (provider && provider.id !== 'claude-code') {
+        sendJson(res, 400, { ok: false, error: 'unsupported_model', message: '--model works only for Claude Code sessions and commands set up as Claude Code.' });
+        return;
+      }
+      message.model = body.model;
+    }
     let isDirectory = false;
     try { isDirectory = statSync(message.cwd).isDirectory(); } catch {}
     if (!isDirectory) {
@@ -2104,17 +2134,19 @@ class HeadlessServer {
         projectId: message.projectId ?? null,
         projectName: message.projectId ? projects.find((project) => project.id === message.projectId)?.name || '' : '',
         address: entry ? sessionAddress(entry, projects) : session.id,
+        ...(message.model && { model: message.model }),
         ...(placement?.by === 'folder' && { placedByFolder: true }),
       },
     });
   }
 
-  async handleAsk(req, res) {
+  async handleAsk(req, res, { tell = false } = {}) {
     this.askMetrics.observe(res);
-    return this.handleAskInner(req, res);
+    if (tell) this.askMetrics.note(res, { tell });
+    return this.handleAskInner(req, res, tell);
   }
 
-  async handleAskInner(req, res) {
+  async handleAskInner(req, res, tell) {
     if (!isLoopbackAddress(req.socket?.remoteAddress)) {
       sendJson(res, 403, { ok: false, error: 'local_only' });
       return;
@@ -2178,6 +2210,11 @@ class HeadlessServer {
       });
       return;
     }
+    if (tell) {
+      this.askMetrics.note(res, { targetState: askTargetState(this.sessions.get(resolved.entry.id), this.askCoordinator) });
+      await this.handleTell(res, caller, resolved.entry, request.text);
+      return;
+    }
     const available = request.steer
       ? availableSteerSession(resolved.entry, this.sessions, this.askCoordinator)
       : availableAskSession(resolved.entry, this.sessions, this.askCoordinator);
@@ -2219,6 +2256,56 @@ class HeadlessServer {
       : result.error === 'timeout' ? 504
         : ['busy', 'unavailable', 'target_closed', 'no_reply', 'user_typing', 'delivery_interrupted'].includes(result.error) ? 409 : 500;
     sendJson(res, statusCode, result);
+  }
+
+  createTellDelivery() {
+    const deliver = createSessionDelivery(this);
+    return (row, options) => {
+      const from = this.persistence.get(row.fromId);
+      return deliver({ ...row, source: { fromId: row.fromId, fromName: from?.name || '' } }, options);
+    };
+  }
+
+  // A message its sender was told is queued never arrived: say so, since the sender believes it will.
+  reportFailedTell(row, reason) {
+    if (!getProvider(this.persistence.get(row.fromId)?.provider)?.supportsAsk) return;
+    try {
+      this.agentErrors.report({
+        key: `tell:${row.id}`, sessionId: row.fromId, operation: `queued message to ${row.to}`.slice(0, 100), text: 'Message not delivered.',
+        message: `[CliDeck: message to ${row.to} not delivered]\n${reason}\nYou sent: ${JSON.stringify(row.preview)}`,
+      });
+    } catch (error) { console.error(`The failed message to ${row.to} was not reported: ${error.message}`); }
+  }
+
+  async handleTell(res, caller, target, text) {
+    const projects = this.configStore.get().projects;
+    if (!caller) {
+      sendJson(res, 400, { ok: false, error: 'missing_caller', message: 'Only a CliDeck session can send a message with tell.' });
+      return;
+    }
+    if (text.length > MAX_TELL_TEXT) {
+      sendJson(res, 400, { ok: false, error: 'too_long', message: `The message is over ${MAX_TELL_TEXT.toLocaleString('en-US')} characters. Nothing was sent.` });
+      return;
+    }
+    const { error } = availableAskSession(target, this.sessions, this.askCoordinator);
+    if (error === 'dormant' || error === 'unsupported_target') {
+      sendJson(res, 409, { ok: false, error });
+      return;
+    }
+    const preview = text.replace(/\s+/g, ' ').trim();
+    let result;
+    try {
+      result = await this.tells.submit({
+        sessionId: target.id, fromId: caller.entry.id, to: sessionAddress(target, projects),
+        preview: preview.length > 160 ? `${preview.slice(0, 159)}…` : preview,
+        message: `[CliDeck message from ${sessionAddress(caller.entry, projects)}; no reply expected]\n\n${text}`,
+      });
+    } catch (failure) {
+      sendJson(res, 503, { ok: false, error: 'not_sent', message: failure.message });
+      return;
+    }
+    if (result.state === 'failed') sendJson(res, 409, { ok: false, error: 'not_delivered', message: result.message });
+    else sendJson(res, 200, { ok: true, state: result.state, ...(result.state === 'queued' && { reason: result.message }) });
   }
 
   // An ask that timed out is still answered: the reply goes to the asking session as a message once it is free.
@@ -2577,10 +2664,12 @@ class HeadlessServer {
       try {
         const monitorsClosed = this.monitors.close?.();
         const errorsClosed = this.agentErrors.close();
+        const tellsClosed = this.tells.close();
         const requestsClosed = this.pluginRequests.close();
         await this.updates?.close();
         if (monitorsClosed) await monitorsClosed;
         if (errorsClosed) await errorsClosed;
+        if (tellsClosed) await tellsClosed;
         const sessions = [...this.sessions.values()];
         const closed = sessions.map((session) => session.waitForClose?.() || Promise.resolve());
         for (const session of sessions) session.close();

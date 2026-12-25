@@ -90,6 +90,7 @@ function normalizeEntry(value) {
     ...(value.resumeHandle && { resumeHandle: String(value.resumeHandle) }),
     ...(value.unused === true && { unused: true }),
     ...(typeof value.modelId === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,99}$/.test(value.modelId) && { modelId: value.modelId }),
+    ...(typeof value.requestedModel === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,99}$/.test(value.requestedModel) && { requestedModel: value.requestedModel }),
     ...(value.transcriptPath && { transcriptPath: String(value.transcriptPath) }),
     ...(value.commandId && { commandId: String(value.commandId) }),
     ...(value.commandLabel && { commandLabel: String(value.commandLabel) }),
@@ -437,6 +438,8 @@ class SessionPersistence {
       createdAt: timestamp,
       lastActive: timestamp,
       ...(session.unused === true && { unused: true }),
+      // The model chosen at creation, for a session reopened before its first message.
+      ...(session.launchOptions?.model && !session.resumeHandle && { requestedModel: session.launchOptions.model }),
       ...(session.commandId && {
         commandId: session.commandId,
         commandLabel: session.commandLabel || '',

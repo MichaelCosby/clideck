@@ -1095,4 +1095,4 @@ class AgentSession extends EventEmitter {
   }
 }
 
-module.exports = { draftAfterInput, AgentSession, sessionEnvironment };
+module.exports = { validModelId, draftAfterInput, AgentSession, sessionEnvironment };

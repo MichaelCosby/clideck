@@ -15,9 +15,10 @@ const launchArgs = (provider, options) => {
   return launch.args;
 };
 
-test('Claude gets --model only when resuming, after any --model of a custom command', () => {
+test('Claude gets --model when one is asked for, after any --model of a custom command', () => {
   const claude = getProvider('claude-code');
-  assert.equal(launchArgs(claude, { model: 'claude-haiku-5-5' }).includes('--model'), false, 'a new session uses the account default');
+  assert.equal(launchArgs(claude, {}).includes('--model'), false, 'a new session uses the account default');
+  assert.deepEqual(launchArgs(claude, { model: 'haiku' }).slice(-2), ['--model', 'haiku'], 'unless created with a model');
   assert.deepEqual(launchArgs(claude, { resumeHandle: 'abc', model: 'claude-haiku-5-5' }).slice(-4), ['--resume', 'abc', '--model', 'claude-haiku-5-5']);
   assert.equal(launchArgs(claude, { resumeHandle: 'abc' }).includes('--model'), false);
   const wrapper = createCustomCommandProvider({ id: 'c2', label: 'C2', icon: 'terminal', command: '/home/me/bin/claude-2 --model sonnet',
@@ -68,4 +69,34 @@ test('the model is saved with the session, survives a reload, and is asked for o
   assert.deepEqual(server.resumeLaunch(getProvider('claude-code'), entry).providerOptions, { resumeHandle: 'conv-1', model: 'claude-haiku-5-5' });
   assert.equal(server.resumeLaunch(getProvider('codex'), entry).providerOptions.model, undefined, 'Claude only');
   assert.equal(server.resumeLaunch(getProvider('claude-code'), { ...entry, resumeHandle: undefined }).providerOptions.model, undefined, 'only when resuming');
+});
+
+test('create --model reaches Claude, survives reopening an unused session, and is refused elsewhere', async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'clideck-create-model-'));
+  const server = new HeadlessServer({ port: 0, dataDir, autoSaveMs: 0 });
+  t.after(async () => { await server.close(); rmSync(dataDir, { recursive: true, force: true }); });
+  const { httpUrl } = await server.listen();
+  const caller = server.createSession({ provider: 'shell', cwd: dataDir, name: 'Lead' });
+  const started = [];
+  const real = server.startSession.bind(server);
+  server.startSession = (options, register, ...rest) => {
+    started.push(options.providerOptions.model);
+    return real({ ...options, command: '/bin/cat' }, register, ...rest);
+  };
+  const create = async (body) => {
+    const response = await fetch(`${httpUrl}/api/session/create`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ callerSessionId: caller.id, ...body }) });
+    return { status: response.status, ...await response.json() };
+  };
+  assert.equal((await create({ model: 'haiku' })).error, 'unsupported_model', 'a shell has no model');
+  assert.equal((await create({ provider: 'claude-code', model: '--danger x' })).error, 'invalid_model');
+  assert.equal(started.length, 0);
+  const made = await create({ provider: 'claude-code', model: 'haiku' });
+  assert.equal(made.session.model, 'haiku');
+  assert.deepEqual(started, ['haiku']);
+  assert.equal(server.persistence.get(made.session.id).requestedModel, 'haiku');
+  await server.restartSession({ sessionId: made.session.id });
+  assert.deepEqual(started, ['haiku', 'haiku']);
+  await create({ provider: 'claude-code' });
+  assert.equal(started[2], undefined);
 });

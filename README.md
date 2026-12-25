@@ -208,12 +208,15 @@ asks the dataset agent for better examples, retrains, and opens the comparison
 images in CliDeck for your review.
 
 Type `@@` to find sessions such as `@game/sound`. Agents find teammates with
-`clideck agents` and contact them with `clideck ask`.
+`clideck agents` and contact them with `clideck ask`, or with `clideck tell` when no
+answer is needed. `clideck create --model haiku` starts a Claude teammate on another
+model without changing your default.
 
 While you type or paste in a terminal, incoming asks and steering messages are
 refused with a retry message. They become available after four seconds without
 input. This protects active typing; an unfinished draft is not protected after
-that pause. Nothing is queued for automatic delivery.
+that pause. Messages sent with `clideck tell`, which need no answer, are queued
+instead and delivered when the agent is free.
 
 ![An FPS team with map, SFX, visual assets, story, QA, and player agents. Your character programmer chooses SFX for the voice request; SFX replies to the programmer, who brings the update back to you.](public/clideck-teamwork.png)
 

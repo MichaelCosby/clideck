@@ -17,7 +17,8 @@ function usage(pluginCommands = []) {
     '  clideck [--port <port>] [--host <host>] [--allowed-host <names>] [--data-dir <folder>]',
     '  clideck --version',
     '  clideck agents [--group | --all] [--json] [--url <url>]',
-    '  clideck create [--provider <id> | --command <id>] [--name <name>] [--cwd <path>] [--project <name>] [--json] [--url <url>]',
+    '  clideck create [--provider <id> | --command <id>] [--model <name>] [--name <name>] [--cwd <path>] [--project <name>] [--json] [--url <url>]',
+    '  clideck tell <target> <message> [--json] [--url <url>]',
     '  clideck ask status [--group | --all] [--json] [--url <url>]',
     '  clideck ask <target> <message> [--timeout 10m] [--url <url>]',
     '  clideck ask <target> <message> --steer [--url <url>]',
@@ -44,6 +45,8 @@ function usage(pluginCommands = []) {
     'Agents lists current-project sessions, including dormant (stopped) ones; --group adds the other projects in your project group; --all groups every project.',
     'Use current addresses from agents, not old handoffs. last-active is recorded activity, not a shutdown time.',
     'Create starts a sibling session; by default it uses your own agent, working directory, and project.',
+    '--model (create) starts a Claude session on that model, such as sonnet or haiku, without changing Claude\'s own default.',
+    'Tell sends a message that needs no answer and returns at once. If the target cannot take it yet, it is queued for up to 4 hours; you hear back only if it is not delivered.',
     'Normal asks require an idle target and wait for its answer.',
     `--timeout (ask, prompt, annotate) is a number plus ms, s, m or h, such as 30s, 10m or 1.5h: at most ${MAX_TIMEOUT_TEXT}, default 10m.`,
     'If the target is working, --steer injects guidance immediately and returns without waiting.',
@@ -121,12 +124,13 @@ function parseOptions(
     } else if (allowContent && argument === '--kind') {
       options.kind = args[++index];
       if (!options.kind) throw new Error('--kind requires a value.');
-    } else if (allowCreate && (argument === '--provider' || argument === '--command' || argument === '--cwd' || argument === '--project')) {
+    } else if (allowCreate && (argument === '--provider' || argument === '--command' || argument === '--cwd' || argument === '--project' || argument === '--model')) {
       const value = args[++index];
       if (!value) throw new Error(`${argument} requires a value.`);
       if (argument === '--provider') options.provider = value;
       else if (argument === '--command') options.commandId = value;
       else if (argument === '--project') options.project = value;
+      else if (argument === '--model') options.model = value;
       else options.cwd = resolve(value);
     } else if ((allowContent || allowCreate) && argument === '--name') {
       options.name = args[++index];
@@ -159,6 +163,10 @@ function oneLine(value, max = 160) {
 }
 
 function friendlyError(body, status, pathname) {
+  if (pathname === '/api/session/tell') {
+    if (status === 404 && !body.error) return 'This CliDeck engine is older and has no tell command. Nothing was sent. Hint: restart CliDeck, or use clideck ask.';
+    if (body.error === 'not_delivered' || body.error === 'not_sent' || body.error === 'too_long') return body.message;
+  }
   if (body.error === 'cancelled' && (pathname === '/prompt' || pathname === '/annotate')) {
     return 'User dismissed the question without answering. No option was selected.';
   }
@@ -198,6 +206,8 @@ function friendlyError(body, status, pathname) {
     invalid_target: 'Use an address from clideck agents --all: @project/session.',
     invalid_cwd: 'Pass --cwd an existing directory.',
     name_conflict: 'Choose a different --name, or run clideck agents to find the existing session.',
+    invalid_model: 'Use a name such as sonnet, opus or haiku, or a full model id.',
+    unsupported_model: 'Leave out --model, or choose a Claude command with --command.',
     unknown_provider: 'Use a provider id such as claude-code or codex, or a custom command id from Settings.',
   };
   if (body.lateReply) hints.timeout = 'The agent is still working. Its reply will be sent to this session automatically. Do not resend the ask.';
@@ -302,10 +312,12 @@ async function runCreate(args, env, io) {
       name: options.name || undefined,
       cwd: options.cwd,
       project: options.project,
+      model: options.model,
     }),
   });
+  if (options.model && !session.model) io.stderr.write('Note: this CliDeck engine is older and ignored --model; the session uses the default model. Restart CliDeck to use --model.\n');
   io.stdout.write(options.json ? `${JSON.stringify(session, null, 2)}\n`
-    : `Created ${oneLine(session.name || session.id)} | ${oneLine(session.provider)}${session.projectName ? ` | project=${JSON.stringify(session.projectName)}` : ''} | ask=${JSON.stringify(session.address)} id=${session.id} | cwd=${session.cwd}\n`
+    : `Created ${oneLine(session.name || session.id)} | ${oneLine(session.provider)}${session.model ? ` | model=${session.model}` : ''}${session.projectName ? ` | project=${JSON.stringify(session.projectName)}` : ''} | ask=${JSON.stringify(session.address)} id=${session.id} | cwd=${session.cwd}\n`
       + (session.placedByFolder
         ? `Note: placed in project ${JSON.stringify(session.projectName)} because ${oneLine(session.cwd)} is inside that project's folder. Pass --project <name> to choose another, or --project here for your own.\n`
         : '')
@@ -591,6 +603,23 @@ async function runAsk(args, env, io) {
   }
 }
 
+async function runTell(args, env, io) {
+  const options = parseOptions(args, env);
+  if (options.help) return io.stdout.write(`${usage()}\n`);
+  const [target, ...messageParts] = options.positional;
+  const message = messageParts.join(' ').trim() || await readStdin(io.stdin);
+  if (!target || !message) throw new Error('Usage: clideck tell <target> <message>');
+  const { ok, ...result } = await requestJson(options.url, '/api/session/tell', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ callerSessionId: requireCaller(env), target, text: message }),
+    timeoutMs: 30_000,
+  });
+  io.stdout.write(options.json ? `${JSON.stringify(result)}\n`
+    : result.state === 'delivered' ? 'delivered\n'
+      : `queued: ${result.reason}\nIt will be delivered automatically. Do not resend it; you will be told if it cannot be delivered.\n`);
+}
+
 async function runShow(args, env, io) {
   const options = parseOptions(args, env, { allowContent: true });
   if (options.help) return io.stdout.write([
@@ -745,6 +774,7 @@ async function run(args, env = process.env, io = process) {
   const [command, ...rest] = commandArgs;
   if (command === 'agents') return runAgents(rest, commandEnv, io);
   if (command === 'create') return runCreate(rest, commandEnv, io);
+  if (command === 'tell') return runTell(rest, commandEnv, io);
   if (command === 'ask') return runAsk(rest, commandEnv, io);
   if (command === 'monitor') return require('./monitor-cli').runMonitorCli(rest, commandEnv, io, requestJson);
   if (command === 'errors') return runErrors(rest, commandEnv, io);

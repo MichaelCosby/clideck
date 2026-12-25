@@ -32,6 +32,8 @@ function createSessionDelivery(server, now = Date.now) {
     if (uncertainMonitor || uncertainError) return { state: 'waiting', retryAfterMs: 60_000,
       message: 'An earlier submission is uncertain. Inspect the session before clearing it without resend: '
         + (uncertainMonitor ? `clideck monitor acknowledge ${uncertainMonitor.id}` : `clideck errors acknowledge ${uncertainError.pending.id}`) };
+    // A steered message would end a plugin's wait for this turn's reply, such as one from the user's phone.
+    if (delivery.yieldToPlugin && session.replyOwner?.origin?.startsWith('plugin:')) return { state: 'waiting', message: 'The session is answering a plugin request; the message is saved for later.' };
     let available = availableAskSession(entry, server.sessions, server.askCoordinator);
     let steered = false;
     if (delivery.steer === true && available.error === 'busy') {
@@ -48,7 +50,7 @@ function createSessionDelivery(server, now = Date.now) {
     if (steered) {
       // Steering ends prior reply ownership and never claims the busy turn's
       // answer. The plugin must correlate any response through its own command.
-      completion = server.askCoordinator.steer(session, message);
+      completion = server.askCoordinator.steer(session, message, delivery.source);
     } else {
       if (!session.sendPrompt(message, { origin: delivery.origin || 'agent', requestId: delivery.id })) return { state: 'uncertain', message: 'Submission could not be confirmed. Inspect the session, then clear pending without resending.' };
       completion = session.pendingSubmission?.completion;
@@ -70,6 +72,7 @@ function createSessionDelivery(server, now = Date.now) {
     });
     if (!result.ok) return { state: 'uncertain', message: result.message || 'Delivery was interrupted or not confirmed. Text may already be inserted; check the session, then clear pending.' };
     if (!hasReceipt) return { state: 'uncertain', message: 'No submission receipt was available. Check the session before clearing pending.' };
+    if (!steered && delivery.source) server.askCoordinator.dispatch(session, delivery.source);
     if (steered) return { state: 'sent', steered: true, message: 'Message steered into the active turn (delivery only). No reply belongs to this request; use an explicit plugin reply command.' };
     return { state: 'sent', message: 'Message delivered to the session.' };
   };

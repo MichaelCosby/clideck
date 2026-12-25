@@ -77,7 +77,7 @@ class AskMetrics {
       const entry = {
         ts: new Date(meta.startedAt).toISOString(),
         ms: Date.now() - meta.startedAt,
-        mode: meta.steer ? 'steer' : 'ask',
+        mode: meta.tell ? 'tell' : meta.steer ? 'steer' : 'ask',
         from: meta.from || null,
         fromName: meta.fromName || null,
         target: meta.target || null,
@@ -87,7 +87,7 @@ class AskMetrics {
         preview: meta.preview || null,
         status: meta.status ?? null,
         ok: body.ok === true,
-        outcome: body.ok === true ? (body.steered ? 'steered' : 'replied') : (body.error || (finished ? 'unknown' : 'client_gone')),
+        outcome: body.ok === true ? (body.state || (body.steered ? 'steered' : 'replied')) : (body.error || (finished ? 'unknown' : 'client_gone')),
         clientGone: !finished,
       };
       if (entry.hash) {
@@ -99,6 +99,12 @@ class AskMetrics {
       }
       this.append(entry);
     } catch { /* ignore */ }
+  }
+
+  // A queued message's end, long after its request was logged: how long it waited, and whether it arrived.
+  tellFinished(row, state, waitedMs) {
+    this.append({ ts: new Date().toISOString(), ms: waitedMs, mode: 'tell-queue', from: row.fromId, target: row.to,
+      preview: String(row.preview).slice(0, PREVIEW_CHARS), ok: state === 'delivered', outcome: state });
   }
 
   append(entry) {

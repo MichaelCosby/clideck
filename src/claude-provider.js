@@ -62,9 +62,10 @@ const claudeProvider = {
       args.push('--append-system-prompt', guide);
     }
     if (resumeHandle) args.push('--resume', resumeHandle);
-    // Claude resumes on the model the conversation started with, not the one it was last using; restore that.
+    // For a resume, the model it was last using (Claude would go back to the one the conversation started with);
+    // for a new session, the one asked for at creation. The option covers this session only, not Claude's settings.
     // Last on the command line, so it follows any --model in a custom command or wrapper.
-    if (resumeHandle && model) args.push('--model', model);
+    if (model) args.push('--model', model);
     return {
       command: command || this.command,
       args,
